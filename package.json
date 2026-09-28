@@ -8,8 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node server.js",
-    "test": "node --test"
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --env-file-if-exists=.env --test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.1"

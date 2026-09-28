@@ -17,8 +17,21 @@ This prototype currently provides:
 - Node.js 22 or later
 - A local Aseprite installation that supports batch Lua scripts
 
-Set `ASEPRITE_PATH` to the Aseprite executable before starting the server or
-running full integration tests:
+For local development, copy the committed example and set `ASEPRITE_PATH` to
+the Aseprite executable:
+
+```sh
+cp .env.example .env
+# Edit .env, then run either command below.
+```
+
+```ini
+ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite"
+```
+
+Node 22 loads `.env` through its built-in `--env-file-if-exists` option in the
+`npm start` and `npm test` scripts; no `dotenv` dependency is used. You may
+also set the variable directly in the process environment:
 
 ```sh
 export ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite"
@@ -53,9 +66,9 @@ Run the portable validation tests with:
 npm test
 ```
 
-Set `ASEPRITE_PATH` before that command to include the Aseprite integration
-test. The test suite creates its sprite fixture in the system temporary
-directory and removes it afterwards.
+When `.env` or the process environment supplies `ASEPRITE_PATH`, the Aseprite
+integration test runs. The test suite creates its sprite fixture in the system
+temporary directory and removes it afterwards.
 
 ## Limitations
 
