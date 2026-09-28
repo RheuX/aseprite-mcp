@@ -43,6 +43,17 @@ test("rejects output paths without the .aseprite extension", () => {
   );
 });
 
+test("uses the create schema to reject unknown input fields", () => {
+  assert.throws(
+    () => validateCreateSpriteInput({
+      width: 16,
+      height: 16,
+      output_path: testSpritePath,
+      unexpected: true,
+    }),
+  );
+});
+
 test("validates structured pixel colors for drawing", () => {
   const result = validateDrawPixelsInput({
     input_path: testSpritePath,
@@ -64,7 +75,7 @@ test("rejects malformed pixels and invalid hex colors", () => {
       input_path: "/tmp/a.aseprite",
       pixels: [{ x: 1, y: 2, color: "red" }],
     }),
-    /pixels\[0\]\.color must be #RRGGBB or #RRGGBBAA/,
+    /color must be #RRGGBB or #RRGGBBAA/,
   );
   assert.throws(
     () => validateDrawPixelsInput({
@@ -72,6 +83,12 @@ test("rejects malformed pixels and invalid hex colors", () => {
       pixels: [],
     }),
     /pixels must be a non-empty array/,
+  );
+  assert.throws(
+    () => validateDrawPixelsInput({
+      input_path: "/tmp/a.aseprite",
+      pixels: [{ x: 1, y: 2, color: "#FF0000", unexpected: true }],
+    }),
   );
 });
 
@@ -96,6 +113,9 @@ test("rejects relative and non-Aseprite inspection paths", () => {
   assert.throws(
     () => server.validateInspectSpriteInput({ input_path: "/tmp/sprite.png" }),
     /input_path must end with .aseprite/,
+  );
+  assert.throws(
+    () => server.validateInspectSpriteInput({ input_path: testSpritePath, unexpected: true }),
   );
 });
 

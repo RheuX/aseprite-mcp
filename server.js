@@ -35,6 +35,36 @@ const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const INSPECT_RESULT_PREFIX = "__ASEPRITE_MCP_INSPECT_JSON__";
+const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
+  .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
+  .min(1, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
+  .max(MAX_DIMENSION, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` });
+const coordinateSchema = (name) => z.number({ error: `${name} must be an integer` })
+  .int({ error: `${name} must be an integer` });
+
+export const CREATE_SPRITE_INPUT_SCHEMA = z.strictObject({
+  width: dimensionSchema("width"),
+  height: dimensionSchema("height"),
+  output_path: z.string(),
+});
+export const DRAW_PIXELS_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  pixels: z.array(z.strictObject({
+    x: coordinateSchema("x"),
+    y: coordinateSchema("y"),
+    color: z.string({ error: "color must be #RRGGBB or #RRGGBBAA" })
+      .regex(HEX_COLOR, { error: "color must be #RRGGBB or #RRGGBBAA" }),
+  })).min(1, { error: `pixels must be a non-empty array with at most ${MAX_PIXELS} items` })
+    .max(MAX_PIXELS, { error: `pixels must be a non-empty array with at most ${MAX_PIXELS} items` }),
+  layer_name: z.string({ error: "layer_name must be a non-empty printable string up to 128 characters" })
+    .min(1, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+    .max(128, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+    .regex(/^[^\u0000-\u001f]+$/, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+    .optional(),
+});
+export const INSPECT_SPRITE_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+});
 const CREATE_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
   output_path: z.string(),
@@ -68,14 +98,17 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   pixelRepresentation: z.literal("layer-specific-frame"),
 });
 
-export function validateCreateSpriteInput({ width, height, output_path: outputPath }) {
-  for (const [name, value] of [["width", width], ["height", height]]) {
-    if (!Number.isInteger(value) || value < 1 || value > MAX_DIMENSION) {
-      throw new Error(`${name} must be an integer between 1 and ${MAX_DIMENSION}`);
-    }
+function parseToolInput(schema, input) {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    throw new Error(result.error.issues.map((issue) => issue.message).join("; "));
   }
+  return result.data;
+}
 
-  if (typeof outputPath !== "string" || !isAbsolute(outputPath)) {
+export function validateCreateSpriteInput(input) {
+  const { width, height, output_path: outputPath } = parseToolInput(CREATE_SPRITE_INPUT_SCHEMA, input);
+  if (!isAbsolute(outputPath)) {
     throw new Error("output_path must be an absolute path");
   }
 
@@ -87,37 +120,21 @@ export function validateCreateSpriteInput({ width, height, output_path: outputPa
   return { width, height, outputPath: resolvedOutputPath };
 }
 
-export function validateDrawPixelsInput({ input_path: inputPath, pixels, layer_name: layerName }) {
-  if (typeof inputPath !== "string" || !isAbsolute(inputPath)) {
+export function validateDrawPixelsInput(input) {
+  const { input_path: inputPath, pixels, layer_name: layerName } = parseToolInput(DRAW_PIXELS_INPUT_SCHEMA, input);
+  if (!isAbsolute(inputPath)) {
     throw new Error("input_path must be an absolute path");
   }
   const resolvedInputPath = resolve(inputPath);
   if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
     throw new Error("input_path must end with .aseprite");
   }
-  if (!Array.isArray(pixels) || pixels.length === 0 || pixels.length > MAX_PIXELS) {
-    throw new Error(`pixels must be a non-empty array with at most ${MAX_PIXELS} items`);
-  }
-  for (const [index, pixel] of pixels.entries()) {
-    if (!pixel || typeof pixel !== "object" || Array.isArray(pixel)) {
-      throw new Error(`pixels[${index}] must be an object`);
-    }
-    if (!Number.isInteger(pixel.x) || !Number.isInteger(pixel.y)) {
-      throw new Error(`pixels[${index}].x and pixels[${index}].y must be integers`);
-    }
-    if (typeof pixel.color !== "string" || !HEX_COLOR.test(pixel.color)) {
-      throw new Error(`pixels[${index}].color must be #RRGGBB or #RRGGBBAA`);
-    }
-  }
-  if (layerName !== undefined &&
-      (typeof layerName !== "string" || layerName.length === 0 || layerName.length > 128 || /[\u0000-\u001f]/.test(layerName))) {
-    throw new Error("layer_name must be a non-empty printable string up to 128 characters");
-  }
   return { inputPath: resolvedInputPath, pixels, layerName };
 }
 
-export function validateInspectSpriteInput({ input_path: inputPath }) {
-  if (typeof inputPath !== "string" || !isAbsolute(inputPath)) {
+export function validateInspectSpriteInput(input) {
+  const { input_path: inputPath } = parseToolInput(INSPECT_SPRITE_INPUT_SCHEMA, input);
+  if (!isAbsolute(inputPath)) {
     throw new Error("input_path must be an absolute path");
   }
   const resolvedInputPath = resolve(inputPath);
@@ -319,11 +336,7 @@ export async function startServer() {
     {
       title: "Create Aseprite Sprite",
       description: "Creates a new RGB .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
-      inputSchema: z.strictObject({
-        width: z.number().int().min(1).max(MAX_DIMENSION),
-        height: z.number().int().min(1).max(MAX_DIMENSION),
-        output_path: z.string(),
-      }),
+      inputSchema: CREATE_SPRITE_INPUT_SCHEMA,
       outputSchema: CREATE_SPRITE_SUCCESS_SCHEMA,
     },
     async (input) => {
@@ -349,15 +362,7 @@ export async function startServer() {
     {
       title: "Draw Aseprite Pixels",
       description: "Draws validated hex-color pixels into an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
-      inputSchema: z.strictObject({
-        input_path: z.string(),
-        pixels: z.array(z.strictObject({
-          x: z.number().int(),
-          y: z.number().int(),
-          color: z.string().regex(HEX_COLOR),
-        })).min(1).max(MAX_PIXELS),
-        layer_name: z.string().min(1).max(128).regex(/^[^\u0000-\u001f]+$/).optional(),
-      }),
+      inputSchema: DRAW_PIXELS_INPUT_SCHEMA,
       outputSchema: DRAW_PIXELS_SUCCESS_SCHEMA,
     },
     async (input) => {
@@ -384,9 +389,7 @@ export async function startServer() {
     {
       title: "Inspect Aseprite Sprite",
       description: "Reads an existing .aseprite sprite using the bundled Lua script and returns frame-zero metadata plus visible per-layer pixels. Does not run arbitrary Lua or modify the sprite.",
-      inputSchema: z.strictObject({
-        input_path: z.string(),
-      }),
+      inputSchema: INSPECT_SPRITE_INPUT_SCHEMA,
       outputSchema: INSPECT_SPRITE_SUCCESS_SCHEMA,
     },
     async (input) => {
