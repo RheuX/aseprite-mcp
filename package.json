@@ -1,0 +1,17 @@
+{
+  "name": "aseprite-mcp",
+  "version": "0.1.0",
+  "description": "Early local MCP prototype for creating and inspecting Aseprite sprites.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.1"
+  }
+}

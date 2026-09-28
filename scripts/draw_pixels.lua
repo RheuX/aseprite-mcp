@@ -1,0 +1,61 @@
+-- Fixed script called by the MCP bridge. It accepts structured JSON only.
+local input_path = app.params.input_path
+local layer_name = app.params.layer_name
+local pixels_json = app.params.pixels_json
+
+if not input_path or input_path == "" then error("input_path is required") end
+if not pixels_json or pixels_json == "" then error("pixels_json is required") end
+
+local pixels = json.decode(pixels_json)
+local sprite = app.open(input_path)
+if not sprite then error("could not open input_path") end
+
+local layer = nil
+if layer_name and layer_name ~= "" then
+  for _, candidate in ipairs(sprite.layers) do
+    if candidate.name == layer_name and candidate.isImage then
+      layer = candidate
+      break
+    end
+  end
+  if not layer then
+    layer = sprite:newLayer()
+    layer.name = layer_name
+  end
+else
+  for _, candidate in ipairs(sprite.layers) do
+    if candidate.isImage then
+      layer = candidate
+      break
+    end
+  end
+  if not layer then layer = sprite:newLayer() end
+end
+
+local cel = layer:cel(1)
+if not cel then cel = sprite:newCel(layer, 1) end
+local image = cel.image
+
+for index, pixel in ipairs(pixels) do
+  if type(pixel.x) ~= "number" or type(pixel.y) ~= "number" then
+    error("pixel " .. index .. " must have numeric x and y")
+  end
+  if pixel.x < 0 or pixel.x >= sprite.width or pixel.y < 0 or pixel.y >= sprite.height then
+    error("pixel " .. index .. " is outside sprite bounds")
+  end
+
+  local red, green, blue, alpha = string.match(pixel.color, "^#(%x%x)(%x%x)(%x%x)(%x%x)$")
+  if not red then
+    red, green, blue = string.match(pixel.color, "^#(%x%x)(%x%x)(%x%x)$")
+    alpha = "FF"
+  end
+  if not red then error("pixel " .. index .. " has an invalid color") end
+  image:drawPixel(
+    pixel.x - cel.position.x,
+    pixel.y - cel.position.y,
+    Color{ r=tonumber(red, 16), g=tonumber(green, 16), b=tonumber(blue, 16), a=tonumber(alpha, 16) })
+end
+
+sprite:saveAs(input_path)
+sprite:close()
+print("Drew " .. #pixels .. " pixels: " .. input_path)

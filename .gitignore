@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Generated sprites and previews
+test-output/
+*.aseprite
+*.preview.png
+previews/
+
+# Temporary files and logs
+tmp/
+temp/
+*.tmp
+*.log
+logs/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Test coverage
+coverage/
