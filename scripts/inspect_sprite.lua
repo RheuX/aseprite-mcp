@@ -22,19 +22,27 @@ local function layer_type(layer)
   return "unknown"
 end
 
+local function visit_layers(layers, ancestor_visible, visitor)
+  for _, layer in ipairs(layers) do
+    local is_visible = ancestor_visible and layer.isVisible
+    visitor(layer, is_visible)
+    if layer.isGroup then visit_layers(layer.layers, is_visible, visitor) end
+  end
+end
+
 local layers = {}
-for _, layer in ipairs(sprite.layers) do
+visit_layers(sprite.layers, true, function(layer)
   table.insert(layers, {
     name = layer.name,
     type = layer_type(layer),
     visible = layer.isVisible,
   })
-end
+end)
 
 local pixels = {}
 local pixels_truncated = false
-for _, layer in ipairs(sprite.layers) do
-  if layer.isImage and layer.isVisible and not pixels_truncated then
+visit_layers(sprite.layers, true, function(layer, is_visible)
+  if layer.isImage and is_visible and not pixels_truncated then
     local cel = layer:cel(1)
     if cel then
       local image = cel.image
@@ -58,7 +66,7 @@ for _, layer in ipairs(sprite.layers) do
       end
     end
   end
-end
+end)
 
 local result = {
   width = sprite.width,

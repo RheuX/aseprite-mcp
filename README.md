@@ -13,6 +13,10 @@ This prototype currently provides:
 - `create_sprite` — create a new RGB `.aseprite` file.
 - `draw_pixels` — draw validated hex-color pixels into an existing sprite.
 - `inspect_sprite` — read frame-zero metadata and visible per-layer pixels.
+- `create_layer` — add a named image layer to an existing sprite.
+- `rename_layer` — rename one exactly matched layer.
+- `delete_layer` — delete one exactly matched layer.
+- `set_layer_visibility` — show or hide one exactly matched layer.
 
 ## Requirements
 
@@ -89,7 +93,7 @@ available to every local Claude Code project.
 
 ## Verify a client connection
 
-In either client, confirm all three tools are available, then run this chain
+In either client, confirm all seven tools are available, then run this chain
 with an absolute, writable temporary path:
 
 1. `create_sprite` with `width: 16`, `height: 16`, and
@@ -98,6 +102,31 @@ with an absolute, writable temporary path:
    `pixels: [{"x": 7, "y": 3, "color": "#FF2A2A"}]`.
 3. `inspect_sprite` with that path; verify the returned JSON includes the
    dimensions and the red pixel.
+
+To organize generated artwork without flattening it onto a single layer, use
+absolute sprite paths with the layer tools. Names are exact and must be unique;
+an operation fails rather than guessing if its target is missing or ambiguous.
+
+```text
+Create a layer named Outline in /tmp/aseprite-mcp-example.aseprite.
+Create a layer named Base in /tmp/aseprite-mcp-example.aseprite.
+Create a layer named Shading in /tmp/aseprite-mcp-example.aseprite.
+Rename Shading to Highlights, hide Highlights, then inspect the sprite.
+```
+
+The corresponding tool arguments are:
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","layer_name":"Outline"}
+```
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","layer_name":"Shading","new_name":"Highlights"}
+```
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","layer_name":"Highlights","visible":false}
+```
 
 The following prompts are convenient manual checks:
 
@@ -108,7 +137,7 @@ Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect
 
 | Check | Codex | Claude Code |
 | --- | --- | --- |
-| Connect and discover all three tools | Manual verification required | Manual verification required |
+| Connect and discover all seven tools | Manual verification required | Manual verification required |
 | Invoke each tool | Manual verification required | Manual verification required |
 | Chain `create_sprite → draw_pixels → inspect_sprite` | Manual verification required | Manual verification required |
 
@@ -146,7 +175,7 @@ remains portable even when a local `.env` has an unavailable Aseprite binary.
 
 ## Limitations
 
-This is an early prototype. It supports only the three tools above, accepts
+This is an early prototype. It supports only the seven tools above, accepts
 only absolute `.aseprite` paths, does not execute caller-provided Lua, and does
 not control an already-open Aseprite GUI session. Inspection is limited to
 frame zero, visible image layers, and at most 4,096 non-transparent pixels.

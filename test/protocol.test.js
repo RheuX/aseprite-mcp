@@ -34,7 +34,15 @@ test("advertises strict schemas and structured outputs for every public tool", a
   const { tools } = await client.listTools();
   assert.deepEqual(
     tools.map(({ name }) => name).sort(),
-    ["create_sprite", "draw_pixels", "inspect_sprite"],
+    [
+      "create_layer",
+      "create_sprite",
+      "delete_layer",
+      "draw_pixels",
+      "inspect_sprite",
+      "rename_layer",
+      "set_layer_visibility",
+    ],
   );
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} input must be strict`);
@@ -53,6 +61,19 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.equal(pixelSchema.properties.color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
   assert.equal(drawPixels.inputSchema.properties.layer_name.minLength, 1);
   assert.equal(drawPixels.inputSchema.properties.layer_name.maxLength, 128);
+
+  const createLayer = tools.find(({ name }) => name === "create_layer");
+  assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name"]);
+
+  const renameLayer = tools.find(({ name }) => name === "rename_layer");
+  assertStrictSuccessSchema(renameLayer.outputSchema, ["input_path", "layer_name", "new_name"]);
+
+  const deleteLayer = tools.find(({ name }) => name === "delete_layer");
+  assertStrictSuccessSchema(deleteLayer.outputSchema, ["input_path", "layer_name"]);
+
+  const setLayerVisibility = tools.find(({ name }) => name === "set_layer_visibility");
+  assertStrictSuccessSchema(setLayerVisibility.outputSchema, ["input_path", "layer_name", "visible"]);
+  assert.equal(setLayerVisibility.inputSchema.properties.visible.type, "boolean");
 
   const invalidCreate = await client.callTool({
     name: "create_sprite",
@@ -79,4 +100,15 @@ test("advertises strict schemas and structured outputs for every public tool", a
   });
   assert.equal(unexpectedInput.isError, true);
   assert.match(unexpectedInput.content[0].text, /Unrecognized key: "unexpected"/);
+
+  const unexpectedLayerInput = await client.callTool({
+    name: "create_layer",
+    arguments: {
+      input_path: "/tmp/invalid.aseprite",
+      layer_name: "Outline",
+      unexpected: true,
+    },
+  });
+  assert.equal(unexpectedLayerInput.isError, true);
+  assert.match(unexpectedLayerInput.content[0].text, /Unrecognized key: "unexpected"/);
 });

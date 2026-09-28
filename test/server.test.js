@@ -6,7 +6,14 @@ import { tmpdir } from "node:os";
 
 import * as server from "../server.js";
 
-const { validateCreateSpriteInput, validateDrawPixelsInput } = server;
+const {
+  validateCreateLayerInput,
+  validateCreateSpriteInput,
+  validateDeleteLayerInput,
+  validateDrawPixelsInput,
+  validateRenameLayerInput,
+  validateSetLayerVisibilityInput,
+} = server;
 const testSpritePath = join(tmpdir(), "aseprite-mcp-test.aseprite");
 
 test("prefers ASEPRITE_PATH over automatic Aseprite locations", () => {
@@ -134,4 +141,56 @@ test("rejects symbolic links before inspecting a sprite", async () => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("validates strict layer operation inputs", () => {
+  const create = validateCreateLayerInput({
+    input_path: testSpritePath,
+    layer_name: "Outline",
+  });
+  assert.deepEqual(create, { inputPath: testSpritePath, layerName: "Outline" });
+
+  const rename = validateRenameLayerInput({
+    input_path: testSpritePath,
+    layer_name: "Outline",
+    new_name: "Base",
+  });
+  assert.deepEqual(rename, { inputPath: testSpritePath, layerName: "Outline", newName: "Base" });
+
+  const remove = validateDeleteLayerInput({
+    input_path: testSpritePath,
+    layer_name: "Base",
+  });
+  assert.deepEqual(remove, { inputPath: testSpritePath, layerName: "Base" });
+
+  const visibility = validateSetLayerVisibilityInput({
+    input_path: testSpritePath,
+    layer_name: "Base",
+    visible: false,
+  });
+  assert.deepEqual(visibility, { inputPath: testSpritePath, layerName: "Base", visible: false });
+});
+
+test("rejects malformed, incomplete, and unknown layer operation inputs", () => {
+  assert.throws(
+    () => validateCreateLayerInput({ input_path: testSpritePath, layer_name: "" }),
+    /layer_name must be a non-empty printable string up to 128 characters/,
+  );
+  assert.throws(
+    () => validateRenameLayerInput({ input_path: testSpritePath, layer_name: "Base" }),
+  );
+  assert.throws(
+    () => validateSetLayerVisibilityInput({ input_path: testSpritePath, layer_name: "Base", visible: "false" }),
+  );
+  assert.throws(
+    () => validateDeleteLayerInput({ input_path: testSpritePath, layer_name: "Base", unexpected: true }),
+  );
+  assert.throws(
+    () => validateCreateLayerInput({ input_path: testSpritePath, layer_name: "Base\u007F" }),
+    /layer_name must be a non-empty printable string up to 128 characters/,
+  );
+  assert.throws(
+    () => validateRenameLayerInput({ input_path: testSpritePath, layer_name: "Base", new_name: "Shading\u0085" }),
+    /layer_name must be a non-empty printable string up to 128 characters/,
+  );
 });

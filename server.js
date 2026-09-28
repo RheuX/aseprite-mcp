@@ -30,6 +30,7 @@ export const ASEPRITE_EXECUTABLE = resolveAsepriteExecutable();
 const CREATE_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/create_sprite.lua");
 const DRAW_PIXELS_SCRIPT = resolve(projectDirectory, "scripts/draw_pixels.lua");
 const INSPECT_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/inspect_sprite.lua");
+const MANAGE_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/manage_layers.lua");
 const MAX_DIMENSION = 16384;
 const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
@@ -65,6 +66,28 @@ export const DRAW_PIXELS_INPUT_SCHEMA = z.strictObject({
 export const INSPECT_SPRITE_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
 });
+const LAYER_NAME_SCHEMA = z.string({ error: "layer_name must be a non-empty printable string up to 128 characters" })
+  .min(1, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+  .max(128, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: "layer_name must be a non-empty printable string up to 128 characters" });
+export const CREATE_LAYER_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  layer_name: LAYER_NAME_SCHEMA,
+});
+export const RENAME_LAYER_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  layer_name: LAYER_NAME_SCHEMA,
+  new_name: LAYER_NAME_SCHEMA,
+});
+export const DELETE_LAYER_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  layer_name: LAYER_NAME_SCHEMA,
+});
+export const SET_LAYER_VISIBILITY_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  layer_name: LAYER_NAME_SCHEMA,
+  visible: z.boolean(),
+});
 const CREATE_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
   output_path: z.string(),
@@ -96,6 +119,28 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   pixelLimit: z.number().int().positive(),
   pixelsTruncated: z.boolean(),
   pixelRepresentation: z.literal("layer-specific-frame"),
+});
+const CREATE_LAYER_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layer_name: z.string(),
+});
+const RENAME_LAYER_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layer_name: z.string(),
+  new_name: z.string(),
+});
+const DELETE_LAYER_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layer_name: z.string(),
+});
+const SET_LAYER_VISIBILITY_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layer_name: z.string(),
+  visible: z.boolean(),
 });
 
 function parseToolInput(schema, input) {
@@ -142,6 +187,35 @@ export function validateInspectSpriteInput(input) {
     throw new Error("input_path must end with .aseprite");
   }
   return { inputPath: resolvedInputPath };
+}
+
+function validateLayerOperationInput(schema, input) {
+  const parsed = parseToolInput(schema, input);
+  const { input_path: inputPath, layer_name: layerName, new_name: newName, visible } = parsed;
+  if (!isAbsolute(inputPath)) {
+    throw new Error("input_path must be an absolute path");
+  }
+  const resolvedInputPath = resolve(inputPath);
+  if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
+    throw new Error("input_path must end with .aseprite");
+  }
+  return { inputPath: resolvedInputPath, layerName, ...(newName === undefined ? {} : { newName }), ...(visible === undefined ? {} : { visible }) };
+}
+
+export function validateCreateLayerInput(input) {
+  return validateLayerOperationInput(CREATE_LAYER_INPUT_SCHEMA, input);
+}
+
+export function validateRenameLayerInput(input) {
+  return validateLayerOperationInput(RENAME_LAYER_INPUT_SCHEMA, input);
+}
+
+export function validateDeleteLayerInput(input) {
+  return validateLayerOperationInput(DELETE_LAYER_INPUT_SCHEMA, input);
+}
+
+export function validateSetLayerVisibilityInput(input) {
+  return validateLayerOperationInput(SET_LAYER_VISIBILITY_INPUT_SCHEMA, input);
 }
 
 function commandFailure(error) {
@@ -289,6 +363,55 @@ export async function drawPixels(input) {
   return { inputPath, pixelCount: pixels.length, layerName: layerName ?? null };
 }
 
+async function manageLayer(input, operation, validateInput) {
+  const { inputPath, layerName, newName, visible } = validateInput(input);
+  await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
+    throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
+  });
+  await access(MANAGE_LAYERS_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${MANAGE_LAYERS_SCRIPT}`);
+  });
+  await assertExistingWritableSprite(inputPath);
+
+  const args = [
+    "--batch",
+    "--script-param", `input_path=${inputPath}`,
+    "--script-param", `operation=${operation}`,
+    "--script-param", `layer_name=${layerName}`,
+    "--script-param", `new_name=${newName ?? ""}`,
+    "--script-param", `visible=${visible === undefined ? "" : String(visible)}`,
+    "--script", MANAGE_LAYERS_SCRIPT,
+  ];
+  try {
+    await executeFile(ASEPRITE_EXECUTABLE, args, {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  await assertExistingWritableSprite(inputPath);
+  await verifyAsepriteReadable(inputPath);
+  return { inputPath, layerName, ...(newName === undefined ? {} : { newName }), ...(visible === undefined ? {} : { visible }) };
+}
+
+export async function createLayer(input) {
+  return manageLayer(input, "create", validateCreateLayerInput);
+}
+
+export async function renameLayer(input) {
+  return manageLayer(input, "rename", validateRenameLayerInput);
+}
+
+export async function deleteLayer(input) {
+  return manageLayer(input, "delete", validateDeleteLayerInput);
+}
+
+export async function setLayerVisibility(input) {
+  return manageLayer(input, "set_visibility", validateSetLayerVisibilityInput);
+}
+
 function parseInspectResult(stdout) {
   const line = stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(INSPECT_RESULT_PREFIX));
   if (!line) {
@@ -351,6 +474,82 @@ export async function startServer() {
           structuredContent,
           content: [{ type: "text", text: JSON.stringify(structuredContent) }],
         };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_layer",
+    {
+      title: "Create Aseprite Layer",
+      description: "Creates a named image layer in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      inputSchema: CREATE_LAYER_INPUT_SCHEMA,
+      outputSchema: CREATE_LAYER_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await createLayer(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "rename_layer",
+    {
+      title: "Rename Aseprite Layer",
+      description: "Renames one exactly matched layer in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      inputSchema: RENAME_LAYER_INPUT_SCHEMA,
+      outputSchema: RENAME_LAYER_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await renameLayer(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName, new_name: result.newName };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_layer",
+    {
+      title: "Delete Aseprite Layer",
+      description: "Deletes one exactly matched layer from an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      inputSchema: DELETE_LAYER_INPUT_SCHEMA,
+      outputSchema: DELETE_LAYER_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await deleteLayer(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "set_layer_visibility",
+    {
+      title: "Set Aseprite Layer Visibility",
+      description: "Sets visibility for one exactly matched layer in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      inputSchema: SET_LAYER_VISIBILITY_INPUT_SCHEMA,
+      outputSchema: SET_LAYER_VISIBILITY_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await setLayerVisibility(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName, visible: result.visible };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
       }
