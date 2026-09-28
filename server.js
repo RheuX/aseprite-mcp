@@ -35,6 +35,38 @@ const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const INSPECT_RESULT_PREFIX = "__ASEPRITE_MCP_INSPECT_JSON__";
+const CREATE_SPRITE_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  output_path: z.string(),
+  bytes: z.number().int().positive(),
+});
+const DRAW_PIXELS_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  pixel_count: z.number().int().positive(),
+  layer_name: z.string().nullable(),
+});
+const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  colorMode: z.string(),
+  frameCount: z.number().int().positive(),
+  inspectedFrame: z.number().int().nonnegative(),
+  layers: z.array(z.strictObject({
+    name: z.string(),
+    type: z.string(),
+    visible: z.boolean(),
+  })),
+  pixels: z.array(z.strictObject({
+    layer: z.string(),
+    x: z.number().int(),
+    y: z.number().int(),
+    color: z.string().regex(HEX_COLOR),
+  })),
+  pixelLimit: z.number().int().positive(),
+  pixelsTruncated: z.boolean(),
+  pixelRepresentation: z.literal("layer-specific-frame"),
+});
 
 export function validateCreateSpriteInput({ width, height, output_path: outputPath }) {
   for (const [name, value] of [["width", width], ["height", height]]) {
@@ -99,6 +131,19 @@ function commandFailure(error) {
   const stdout = error.stdout?.trim() || "(no stdout)";
   const stderr = error.stderr?.trim() || "(no stderr)";
   return `Aseprite failed (exit ${error.code ?? "unknown"}).\nstdout:\n${stdout}\nstderr:\n${stderr}`;
+}
+
+function toolError(error) {
+  const structuredContent = {
+    ok: false,
+    error: {
+      message: error instanceof Error ? error.message : String(error),
+    },
+  };
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+  };
 }
 
 async function assertExistingRegularSprite(inputPath, requiredAccess, accessDescription) {
@@ -241,14 +286,13 @@ function parseInspectResult(stdout) {
 
 export async function inspectSprite(input) {
   const { inputPath } = validateInspectSpriteInput(input);
+  await assertExistingReadableSprite(inputPath);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
     throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
   });
   await access(INSPECT_SPRITE_SCRIPT, constants.R_OK).catch(() => {
     throw new Error(`Bundled Lua script is unavailable: ${INSPECT_SPRITE_SCRIPT}`);
   });
-  await assertExistingReadableSprite(inputPath);
-
   let result;
   try {
     result = await executeFile(ASEPRITE_EXECUTABLE, [
@@ -275,23 +319,27 @@ export async function startServer() {
     {
       title: "Create Aseprite Sprite",
       description: "Creates a new RGB .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         width: z.number().int().min(1).max(MAX_DIMENSION),
         height: z.number().int().min(1).max(MAX_DIMENSION),
         output_path: z.string(),
-      },
+      }),
+      outputSchema: CREATE_SPRITE_SUCCESS_SCHEMA,
     },
     async (input) => {
       try {
         const result = await createSprite(input);
+        const structuredContent = {
+          ok: true,
+          output_path: result.outputPath,
+          bytes: result.bytes,
+        };
         return {
-          content: [{ type: "text", text: `Created ${result.outputPath} (${result.bytes} bytes).` }],
+          structuredContent,
+          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
         };
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: error.message }],
-        };
+        return toolError(error);
       }
     },
   );
@@ -301,27 +349,32 @@ export async function startServer() {
     {
       title: "Draw Aseprite Pixels",
       description: "Draws validated hex-color pixels into an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         input_path: z.string(),
-        pixels: z.array(z.object({
+        pixels: z.array(z.strictObject({
           x: z.number().int(),
           y: z.number().int(),
-          color: z.string(),
+          color: z.string().regex(HEX_COLOR),
         })).min(1).max(MAX_PIXELS),
-        layer_name: z.string().optional(),
-      },
+        layer_name: z.string().min(1).max(128).regex(/^[^\u0000-\u001f]+$/).optional(),
+      }),
+      outputSchema: DRAW_PIXELS_SUCCESS_SCHEMA,
     },
     async (input) => {
       try {
         const result = await drawPixels(input);
+        const structuredContent = {
+          ok: true,
+          input_path: result.inputPath,
+          pixel_count: result.pixelCount,
+          layer_name: result.layerName,
+        };
         return {
-          content: [{ type: "text", text: `Drew ${result.pixelCount} pixels in ${result.inputPath}.` }],
+          structuredContent,
+          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
         };
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: error.message }],
-        };
+        return toolError(error);
       }
     },
   );
@@ -331,30 +384,10 @@ export async function startServer() {
     {
       title: "Inspect Aseprite Sprite",
       description: "Reads an existing .aseprite sprite using the bundled Lua script and returns frame-zero metadata plus visible per-layer pixels. Does not run arbitrary Lua or modify the sprite.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         input_path: z.string(),
-      },
-      outputSchema: {
-        width: z.number().int().positive(),
-        height: z.number().int().positive(),
-        colorMode: z.string(),
-        frameCount: z.number().int().positive(),
-        inspectedFrame: z.number().int().nonnegative(),
-        layers: z.array(z.object({
-          name: z.string(),
-          type: z.string(),
-          visible: z.boolean(),
-        })),
-        pixels: z.array(z.object({
-          layer: z.string(),
-          x: z.number().int(),
-          y: z.number().int(),
-          color: z.string().regex(HEX_COLOR),
-        })),
-        pixelLimit: z.number().int().positive(),
-        pixelsTruncated: z.boolean(),
-        pixelRepresentation: z.literal("layer-specific-frame"),
-      },
+      }),
+      outputSchema: INSPECT_SPRITE_SUCCESS_SCHEMA,
     },
     async (input) => {
       try {
@@ -364,10 +397,7 @@ export async function startServer() {
           content: [{ type: "text", text: JSON.stringify(result) }],
         };
       } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: error.message }],
-        };
+        return toolError(error);
       }
     },
   );

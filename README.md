@@ -1,8 +1,10 @@
 # aseprite-mcp
 
-`aseprite-mcp` is an early local MCP prototype that exposes a small, safe
-stdio bridge to Aseprite through bundled Lua scripts. It is intended for local
-development and is not published to npm.
+`aseprite-mcp` is an early local MCP server that exposes a small, safe stdio
+bridge to Aseprite through bundled Lua scripts. It is client-agnostic: Codex,
+Claude Code, and other standards-compliant MCP clients launch the same command
+and discover the same tools. It is intended for local development and is not
+published to npm.
 
 ## Status and supported tools
 
@@ -30,8 +32,8 @@ ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite"
 ```
 
 Node 22 loads `.env` through its built-in `--env-file-if-exists` option in the
-`npm start` and `npm test` scripts; no `dotenv` dependency is used. You may
-also set the variable directly in the process environment:
+`npm start` and `npm run test:integration` scripts; no `dotenv` dependency is
+used. You may also set the variable directly in the process environment:
 
 ```sh
 export ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite"
@@ -48,15 +50,67 @@ npm install
 npm start
 ```
 
-To configure an MCP-compatible client, point its stdio command at the checked
-out server file:
+For an MCP client, launch Node directly rather than through `npm start`.
+Package-manager status messages are written to stdout and would corrupt the
+stdio MCP protocol. Use an absolute checkout path and pass `ASEPRITE_PATH`
+through the client environment:
 
-```json
-{
-  "command": "node",
-  "args": ["/absolute/path/to/aseprite-mcp/server.js"]
-}
+```sh
+node /absolute/path/to/aseprite-mcp/server.js
 ```
+
+## Connect Codex
+
+Add the local stdio server with its Aseprite path:
+
+```sh
+codex mcp add aseprite-mcp \
+  --env ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite" \
+  -- node /absolute/path/to/aseprite-mcp/server.js
+```
+
+Confirm it is registered with `codex mcp list`. Start a new Codex session in
+the project, then use the verification flow below. Codex shares MCP
+configuration between its CLI and IDE extension.
+
+## Connect Claude Code
+
+From the project where you use Claude Code, add the same stdio server:
+
+```sh
+claude mcp add --scope local aseprite-mcp \
+  -e ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite" \
+  -- node /absolute/path/to/aseprite-mcp/server.js
+```
+
+Run `claude mcp list`, then open Claude Code and run `/mcp` to confirm that the
+server is connected. Use `--scope user` instead of `--scope local` to make it
+available to every local Claude Code project.
+
+## Verify a client connection
+
+In either client, confirm all three tools are available, then run this chain
+with an absolute, writable temporary path:
+
+1. `create_sprite` with `width: 16`, `height: 16`, and
+   `output_path: "/tmp/aseprite-mcp-example.aseprite"`.
+2. `draw_pixels` with that path and, for example,
+   `pixels: [{"x": 7, "y": 3, "color": "#FF2A2A"}]`.
+3. `inspect_sprite` with that path; verify the returned JSON includes the
+   dimensions and the red pixel.
+
+The following prompts are convenient manual checks:
+
+```text
+Create a 16 by 16 Aseprite sprite at /tmp/aseprite-mcp-example.aseprite.
+Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect it and show the metadata.
+```
+
+| Check | Codex | Claude Code |
+| --- | --- | --- |
+| Connect and discover all three tools | Manual verification required | Manual verification required |
+| Invoke each tool | Manual verification required | Manual verification required |
+| Chain `create_sprite → draw_pixels → inspect_sprite` | Manual verification required | Manual verification required |
 
 ## Tests
 
@@ -66,9 +120,29 @@ Run the portable validation tests with:
 npm test
 ```
 
-When `.env` or the process environment supplies `ASEPRITE_PATH`, the Aseprite
-integration test runs. The test suite creates its sprite fixture in the system
-temporary directory and removes it afterwards.
+Run the Aseprite-backed integration flow separately after setting
+`ASEPRITE_PATH`:
+
+```sh
+npm run test:integration
+```
+
+The integration suite creates its sprite fixture in the system temporary
+directory and removes it afterwards. Keeping it separate means `npm test`
+remains portable even when a local `.env` has an unavailable Aseprite binary.
+
+## Troubleshooting
+
+- **The server does not start:** run the direct `node` command above from a
+  terminal and confirm that `ASEPRITE_PATH` is executable.
+- **A client reports a protocol or tool-discovery error:** ensure its command
+  is `node /absolute/path/to/aseprite-mcp/server.js`, not `npm start`, and
+  restart the client after configuration changes.
+- **A tool says Aseprite is unavailable:** set `ASEPRITE_PATH` in the MCP
+  client configuration, not only in an interactive shell. The macOS path
+  detection is a fallback, not the recommended configuration.
+- **Aseprite integration tests are skipped:** set `ASEPRITE_PATH` in `.env` or
+  the environment before `npm run test:integration`.
 
 ## Limitations
 
