@@ -10,7 +10,11 @@ const {
   validateCreateLayerInput,
   validateCreateSpriteInput,
   validateDeleteLayerInput,
+  validateDrawLineInput,
   validateDrawPixelsInput,
+  validateDrawRectangleInput,
+  validateErasePixelsInput,
+  validateFillRegionInput,
   validateRenameLayerInput,
   validateSetLayerVisibilityInput,
 } = server;
@@ -96,6 +100,58 @@ test("rejects malformed pixels and invalid hex colors", () => {
       input_path: "/tmp/a.aseprite",
       pixels: [{ x: 1, y: 2, color: "#FF0000", unexpected: true }],
     }),
+  );
+});
+
+test("validates compact drawing primitive inputs", () => {
+  assert.deepEqual(
+    validateDrawRectangleInput({
+      input_path: testSpritePath,
+      x: 1,
+      y: 2,
+      width: 3,
+      height: 4,
+      color: "#FF000080",
+      layer_name: "Artwork",
+    }),
+    { inputPath: testSpritePath, x: 1, y: 2, width: 3, height: 4, color: "#FF000080", layerName: "Artwork" },
+  );
+  assert.deepEqual(
+    validateDrawLineInput({ input_path: testSpritePath, x1: 1, y1: 2, x2: 4, y2: 5, color: "#00FF00" }),
+    { inputPath: testSpritePath, x1: 1, y1: 2, x2: 4, y2: 5, color: "#00FF00", layerName: undefined },
+  );
+  assert.deepEqual(
+    validateErasePixelsInput({ input_path: testSpritePath, pixels: [{ x: 1, y: 2 }], layer_name: "Artwork" }),
+    { inputPath: testSpritePath, pixels: [{ x: 1, y: 2 }], layerName: "Artwork" },
+  );
+  assert.deepEqual(
+    validateFillRegionInput({ input_path: testSpritePath, x: 1, y: 2, color: "#0000FF" }),
+    { inputPath: testSpritePath, x: 1, y: 2, color: "#0000FF", layerName: undefined },
+  );
+});
+
+test("rejects unsafe compact drawing primitive inputs", () => {
+  assert.throws(
+    () => validateDrawRectangleInput({ input_path: testSpritePath, x: 0, y: 0, width: 4097, height: 1, color: "#FFFFFF" }),
+    /rectangle must cover at most 4096 pixels/,
+  );
+  assert.throws(
+    () => validateDrawRectangleInput({ input_path: testSpritePath, x: 0, y: 0, width: 65, height: 64, color: "#FFFFFF" }),
+    /rectangle must cover at most 4096 pixels/,
+  );
+  assert.throws(
+    () => validateDrawLineInput({ input_path: testSpritePath, x1: 0.5, y1: 0, x2: 1, y2: 1, color: "#FFFFFF" }),
+    /x1 must be an integer/,
+  );
+  assert.throws(
+    () => validateErasePixelsInput({ input_path: testSpritePath, pixels: [{ x: 1, y: 2, color: "#000000" }] }),
+  );
+  assert.throws(
+    () => validateFillRegionInput({ input_path: testSpritePath, x: 1, y: 2, color: "blue" }),
+    /color must be #RRGGBB or #RRGGBBAA/,
+  );
+  assert.throws(
+    () => validateFillRegionInput({ input_path: testSpritePath, x: 1, y: 2, color: "#FFFFFF", unexpected: true }),
   );
 });
 

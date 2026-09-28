@@ -29,6 +29,7 @@ export function resolveAsepriteExecutable(environment = process.env) {
 export const ASEPRITE_EXECUTABLE = resolveAsepriteExecutable();
 const CREATE_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/create_sprite.lua");
 const DRAW_PIXELS_SCRIPT = resolve(projectDirectory, "scripts/draw_pixels.lua");
+const DRAW_PRIMITIVES_SCRIPT = resolve(projectDirectory, "scripts/draw_primitives.lua");
 const INSPECT_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/inspect_sprite.lua");
 const MANAGE_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/manage_layers.lua");
 const MAX_DIMENSION = 16384;
@@ -36,12 +37,20 @@ const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const INSPECT_RESULT_PREFIX = "__ASEPRITE_MCP_INSPECT_JSON__";
+const DRAW_RESULT_PREFIX = "__ASEPRITE_MCP_DRAW_RESULT__";
 const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .min(1, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .max(MAX_DIMENSION, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` });
 const coordinateSchema = (name) => z.number({ error: `${name} must be an integer` })
   .int({ error: `${name} must be an integer` });
+const colorSchema = z.string({ error: "color must be #RRGGBB or #RRGGBBAA" })
+  .regex(HEX_COLOR, { error: "color must be #RRGGBB or #RRGGBBAA" });
+const LAYER_NAME_SCHEMA = z.string({ error: "layer_name must be a non-empty printable string up to 128 characters" })
+  .min(1, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+  .max(128, { error: "layer_name must be a non-empty printable string up to 128 characters" })
+  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: "layer_name must be a non-empty printable string up to 128 characters" });
+const OPTIONAL_LAYER_SCHEMA = LAYER_NAME_SCHEMA.optional();
 
 export const CREATE_SPRITE_INPUT_SCHEMA = z.strictObject({
   width: dimensionSchema("width"),
@@ -53,23 +62,46 @@ export const DRAW_PIXELS_INPUT_SCHEMA = z.strictObject({
   pixels: z.array(z.strictObject({
     x: coordinateSchema("x"),
     y: coordinateSchema("y"),
-    color: z.string({ error: "color must be #RRGGBB or #RRGGBBAA" })
-      .regex(HEX_COLOR, { error: "color must be #RRGGBB or #RRGGBBAA" }),
+    color: colorSchema,
   })).min(1, { error: `pixels must be a non-empty array with at most ${MAX_PIXELS} items` })
     .max(MAX_PIXELS, { error: `pixels must be a non-empty array with at most ${MAX_PIXELS} items` }),
-  layer_name: z.string({ error: "layer_name must be a non-empty printable string up to 128 characters" })
-    .min(1, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-    .max(128, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-    .regex(/^[^\u0000-\u001f]+$/, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-    .optional(),
+  layer_name: OPTIONAL_LAYER_SCHEMA,
 });
 export const INSPECT_SPRITE_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
 });
-const LAYER_NAME_SCHEMA = z.string({ error: "layer_name must be a non-empty printable string up to 128 characters" })
-  .min(1, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-  .max(128, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: "layer_name must be a non-empty printable string up to 128 characters" });
+export const DRAW_RECTANGLE_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  x: coordinateSchema("x"),
+  y: coordinateSchema("y"),
+  width: dimensionSchema("width"),
+  height: dimensionSchema("height"),
+  color: colorSchema,
+  layer_name: OPTIONAL_LAYER_SCHEMA,
+});
+export const DRAW_LINE_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  x1: coordinateSchema("x1"),
+  y1: coordinateSchema("y1"),
+  x2: coordinateSchema("x2"),
+  y2: coordinateSchema("y2"),
+  color: colorSchema,
+  layer_name: OPTIONAL_LAYER_SCHEMA,
+});
+export const ERASE_PIXELS_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  pixels: z.array(z.strictObject({ x: coordinateSchema("x"), y: coordinateSchema("y") }))
+    .min(1, { error: `pixels must be a non-empty array with at most ${MAX_PIXELS} items` })
+    .max(MAX_PIXELS, { error: `pixels must be a non-empty array with at most ${MAX_PIXELS} items` }),
+  layer_name: OPTIONAL_LAYER_SCHEMA,
+});
+export const FILL_REGION_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  x: coordinateSchema("x"),
+  y: coordinateSchema("y"),
+  color: colorSchema,
+  layer_name: OPTIONAL_LAYER_SCHEMA,
+});
 export const CREATE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   layer_name: LAYER_NAME_SCHEMA,
@@ -97,6 +129,12 @@ const DRAW_PIXELS_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
   input_path: z.string(),
   pixel_count: z.number().int().positive(),
+  layer_name: z.string().nullable(),
+});
+const DRAW_PRIMITIVE_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  pixel_count: z.number().int().nonnegative(),
   layer_name: z.string().nullable(),
 });
 const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
@@ -175,6 +213,40 @@ export function validateDrawPixelsInput(input) {
     throw new Error("input_path must end with .aseprite");
   }
   return { inputPath: resolvedInputPath, pixels, layerName };
+}
+
+function validatePrimitiveInput(schema, input) {
+  const { input_path: inputPath, layer_name: layerName, ...operation } = parseToolInput(schema, input);
+  if (!isAbsolute(inputPath)) throw new Error("input_path must be an absolute path");
+  const resolvedInputPath = resolve(inputPath);
+  if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
+    throw new Error("input_path must end with .aseprite");
+  }
+  return { inputPath: resolvedInputPath, ...operation, layerName };
+}
+
+export function validateDrawRectangleInput(input) {
+  const result = validatePrimitiveInput(DRAW_RECTANGLE_INPUT_SCHEMA, input);
+  if (result.width * result.height > MAX_PIXELS) {
+    throw new Error(`rectangle must cover at most ${MAX_PIXELS} pixels`);
+  }
+  return result;
+}
+
+export function validateDrawLineInput(input) {
+  const result = validatePrimitiveInput(DRAW_LINE_INPUT_SCHEMA, input);
+  if (Math.max(Math.abs(result.x2 - result.x1), Math.abs(result.y2 - result.y1)) + 1 > MAX_PIXELS) {
+    throw new Error(`line must cover at most ${MAX_PIXELS} pixels`);
+  }
+  return result;
+}
+
+export function validateErasePixelsInput(input) {
+  return validatePrimitiveInput(ERASE_PIXELS_INPUT_SCHEMA, input);
+}
+
+export function validateFillRegionInput(input) {
+  return validatePrimitiveInput(FILL_REGION_INPUT_SCHEMA, input);
 }
 
 export function validateInspectSpriteInput(input) {
@@ -361,6 +433,63 @@ export async function drawPixels(input) {
   await assertExistingWritableSprite(inputPath);
   await verifyAsepriteReadable(inputPath);
   return { inputPath, pixelCount: pixels.length, layerName: layerName ?? null };
+}
+
+function parseDrawResult(stdout) {
+  const line = stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(DRAW_RESULT_PREFIX));
+  const pixelCount = Number(line?.slice(DRAW_RESULT_PREFIX.length));
+  if (!Number.isSafeInteger(pixelCount) || pixelCount < 0) {
+    throw new Error(`Aseprite drawing did not return a valid pixel count.\nstdout:\n${stdout.trim() || "(no stdout)"}`);
+  }
+  return pixelCount;
+}
+
+async function drawPrimitive(input, operation, validateInput) {
+  const { inputPath, layerName, ...params } = validateInput(input);
+  await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
+    throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
+  });
+  await access(DRAW_PRIMITIVES_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${DRAW_PRIMITIVES_SCRIPT}`);
+  });
+  await assertExistingWritableSprite(inputPath);
+  const args = [
+    "--batch",
+    "--script-param", `input_path=${inputPath}`,
+    "--script-param", `operation=${operation}`,
+    "--script-param", `params_json=${JSON.stringify(params)}`,
+    "--script-param", `layer_name=${layerName ?? ""}`,
+    "--script", DRAW_PRIMITIVES_SCRIPT,
+  ];
+  let result;
+  try {
+    result = await executeFile(ASEPRITE_EXECUTABLE, args, {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  await assertExistingWritableSprite(inputPath);
+  await verifyAsepriteReadable(inputPath);
+  return { inputPath, pixelCount: parseDrawResult(result.stdout), layerName: layerName ?? null };
+}
+
+export async function drawRectangle(input) {
+  return drawPrimitive(input, "rectangle", validateDrawRectangleInput);
+}
+
+export async function drawLine(input) {
+  return drawPrimitive(input, "line", validateDrawLineInput);
+}
+
+export async function erasePixels(input) {
+  return drawPrimitive(input, "erase", validateErasePixelsInput);
+}
+
+export async function fillRegion(input) {
+  return drawPrimitive(input, "fill", validateFillRegionInput);
 }
 
 async function manageLayer(input, operation, validateInput) {
@@ -582,6 +711,27 @@ export async function startServer() {
       }
     },
   );
+
+  for (const [name, title, description, inputSchema, operation] of [
+    ["draw_rectangle", "Draw Aseprite Rectangle", "Draws a filled rectangle using validated coordinates and hex color.", DRAW_RECTANGLE_INPUT_SCHEMA, drawRectangle],
+    ["draw_line", "Draw Aseprite Line", "Draws a Bresenham line using validated coordinates and hex color.", DRAW_LINE_INPUT_SCHEMA, drawLine],
+    ["erase_pixels", "Erase Aseprite Pixels", "Erases validated pixels to transparency.", ERASE_PIXELS_INPUT_SCHEMA, erasePixels],
+    ["fill_region", "Fill Aseprite Region", "Flood-fills a bounded connected region using a validated hex color.", FILL_REGION_INPUT_SCHEMA, fillRegion],
+  ]) {
+    server.registerTool(
+      name,
+      { title, description: `${description} Omitting layer_name targets the first image layer. Does not run arbitrary Lua.`, inputSchema, outputSchema: DRAW_PRIMITIVE_SUCCESS_SCHEMA },
+      async (input) => {
+        try {
+          const result = await operation(input);
+          const structuredContent = { ok: true, input_path: result.inputPath, pixel_count: result.pixelCount, layer_name: result.layerName };
+          return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+        } catch (error) {
+          return toolError(error);
+        }
+      },
+    );
+  }
 
   server.registerTool(
     "inspect_sprite",

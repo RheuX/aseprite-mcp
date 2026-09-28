@@ -22,6 +22,20 @@ local function layer_type(layer)
   return "unknown"
 end
 
+local function is_visible_pixel(layer, image, pixel)
+  if image.colorMode == ColorMode.INDEXED and layer.isTransparent then
+    return pixel ~= image.spec.transparentColor
+  end
+  return Color(pixel).alpha > 0
+end
+
+local function pixel_color(sprite, image, pixel)
+  if image.colorMode == ColorMode.INDEXED then
+    return sprite.palettes[1]:getColor(pixel)
+  end
+  return Color(pixel)
+end
+
 local function visit_layers(layers, ancestor_visible, visitor)
   for _, layer in ipairs(layers) do
     local is_visible = ancestor_visible and layer.isVisible
@@ -48,8 +62,9 @@ visit_layers(sprite.layers, true, function(layer, is_visible)
       local image = cel.image
       for y = 0, image.height - 1 do
         for x = 0, image.width - 1 do
-          local color = Color(image:getPixel(x, y))
-          if color.alpha > 0 then
+          local pixel = image:getPixel(x, y)
+          if is_visible_pixel(layer, image, pixel) then
+            local color = pixel_color(sprite, image, pixel)
             if #pixels >= max_pixels then
               pixels_truncated = true
               break

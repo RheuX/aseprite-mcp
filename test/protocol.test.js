@@ -38,7 +38,11 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "create_layer",
       "create_sprite",
       "delete_layer",
+      "draw_line",
       "draw_pixels",
+      "draw_rectangle",
+      "erase_pixels",
+      "fill_region",
       "inspect_sprite",
       "rename_layer",
       "set_layer_visibility",
@@ -61,6 +65,15 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.equal(pixelSchema.properties.color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
   assert.equal(drawPixels.inputSchema.properties.layer_name.minLength, 1);
   assert.equal(drawPixels.inputSchema.properties.layer_name.maxLength, 128);
+
+  for (const toolName of ["draw_rectangle", "draw_line", "erase_pixels", "fill_region"]) {
+    const tool = tools.find(({ name }) => name === toolName);
+    assertStrictSuccessSchema(tool.outputSchema, ["input_path", "pixel_count", "layer_name"]);
+    assert.equal(tool.outputSchema.properties.pixel_count.type, "integer");
+    assert.deepEqual(tool.outputSchema.properties.layer_name.type, ["string", "null"]);
+  }
+  assert.equal(tools.find(({ name }) => name === "draw_rectangle").inputSchema.properties.color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
+  assert.equal(tools.find(({ name }) => name === "erase_pixels").inputSchema.properties.pixels.items.additionalProperties, false);
 
   const createLayer = tools.find(({ name }) => name === "create_layer");
   assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name"]);
