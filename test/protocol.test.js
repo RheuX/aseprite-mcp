@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+let client;
+
+function assertStrictSuccessSchema(schema, fields) {
+  assert.equal(schema.type, "object");
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.ok.const, true);
+  assert.equal(schema.properties.ok.type, "boolean");
+  assert.deepEqual(schema.required, ["ok", ...fields]);
+  for (const field of fields) {
+    assert.ok(schema.properties[field]);
+  }
+}
+
+after(async () => {
+  await client?.close();
+});
+
+test("advertises strict schemas and structured outputs for every public tool", async () => {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["server.js"],
+    cwd: process.cwd(),
+    stderr: "pipe",
+  });
+  client = new Client({ name: "aseprite-mcp-protocol-test", version: "1.0.0" });
+  await client.connect(transport);
+
+  const { tools } = await client.listTools();
+  assert.deepEqual(
+    tools.map(({ name }) => name).sort(),
+    ["create_sprite", "draw_pixels", "inspect_sprite"],
+  );
+  for (const tool of tools) {
+    assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} input must be strict`);
+  }
+
+  const createSprite = tools.find(({ name }) => name === "create_sprite");
+  assertStrictSuccessSchema(createSprite.outputSchema, ["output_path", "bytes"]);
+  assert.equal(createSprite.outputSchema.properties.bytes.type, "integer");
+
+  const drawPixels = tools.find(({ name }) => name === "draw_pixels");
+  assertStrictSuccessSchema(drawPixels.outputSchema, ["input_path", "pixel_count", "layer_name"]);
+  assert.equal(drawPixels.outputSchema.properties.pixel_count.type, "integer");
+  assert.deepEqual(drawPixels.outputSchema.properties.layer_name.type, ["string", "null"]);
+  const pixelSchema = drawPixels.inputSchema.properties.pixels.items;
+  assert.equal(pixelSchema.additionalProperties, false);
+  assert.equal(pixelSchema.properties.color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
+  assert.equal(drawPixels.inputSchema.properties.layer_name.minLength, 1);
+  assert.equal(drawPixels.inputSchema.properties.layer_name.maxLength, 128);
+
+  const invalidCreate = await client.callTool({
+    name: "create_sprite",
+    arguments: { width: 16, height: 16, output_path: "invalid.aseprite" },
+  });
+  assert.equal(invalidCreate.isError, true);
+  const errorContent = JSON.parse(invalidCreate.content[0].text);
+  assert.equal(errorContent.ok, false);
+  assert.match(errorContent.error.message, /output_path must be an absolute path/);
+
+  const invalidSchema = await client.callTool({
+    name: "create_sprite",
+    arguments: { width: 0, height: 16, output_path: "/tmp/invalid.aseprite" },
+  });
+  assert.equal(invalidSchema.isError, true);
+  assert.match(invalidSchema.content[0].text, /MCP error -32602: Input validation error/);
+
+  const unexpectedInput = await client.callTool({
+    name: "draw_pixels",
+    arguments: {
+      input_path: "/tmp/invalid.aseprite",
+      pixels: [{ x: 1, y: 2, color: "#FF0000", unexpected: true }],
+    },
+  });
+  assert.equal(unexpectedInput.isError, true);
+  assert.match(unexpectedInput.content[0].text, /Unrecognized key: "unexpected"/);
+});

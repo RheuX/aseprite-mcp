@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --env-file-if-exists=.env --test"
+    "test": "node --test test/server.test.js test/protocol.test.js",
+    "test:integration": "node --env-file-if-exists=.env --test test/integration.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.1"
