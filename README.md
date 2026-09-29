@@ -12,6 +12,10 @@ This prototype currently provides:
 
 - `create_sprite` — create a new RGB `.aseprite` file.
 - `draw_pixels` — draw validated hex-color pixels into an existing sprite.
+- `draw_rectangle` — draw a filled rectangle with one compact call.
+- `draw_line` — draw a Bresenham line with one compact call.
+- `erase_pixels` — deterministically make selected pixels transparent.
+- `fill_region` — flood-fill one bounded connected region.
 - `inspect_sprite` — read frame-zero metadata and visible per-layer pixels.
 - `create_layer` — add a named image layer to an existing sprite.
 - `rename_layer` — rename one exactly matched layer.
@@ -93,7 +97,7 @@ available to every local Claude Code project.
 
 ## Verify a client connection
 
-In either client, confirm all seven tools are available, then run this chain
+In either client, confirm all eleven tools are available, then run this chain
 with an absolute, writable temporary path:
 
 1. `create_sprite` with `width: 16`, `height: 16`, and
@@ -128,6 +132,23 @@ The corresponding tool arguments are:
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","layer_name":"Highlights","visible":false}
 ```
 
+Compact drawing primitives accept only integer pixel coordinates and
+`#RRGGBB` or `#RRGGBBAA` colors. Each call is limited to 4,096 affected
+pixels and rejects coordinates outside the sprite. `layer_name` is optional:
+when omitted, the tool uses the first image layer in the sprite's layer-tree
+order; when supplied,
+it targets that image layer or creates it when it does not yet exist.
+`erase_pixels` rejects background-layer targets because background layers
+cannot represent transparent pixels.
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}
+```
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","x1":0,"y1":0,"x2":15,"y2":15,"color":"#FFFFFF","layer_name":"Artwork"}
+```
+
 The following prompts are convenient manual checks:
 
 ```text
@@ -137,7 +158,7 @@ Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect
 
 | Check | Codex | Claude Code |
 | --- | --- | --- |
-| Connect and discover all seven tools | Manual verification required | Manual verification required |
+| Connect and discover all eleven tools | Manual verification required | Manual verification required |
 | Invoke each tool | Manual verification required | Manual verification required |
 | Chain `create_sprite → draw_pixels → inspect_sprite` | Manual verification required | Manual verification required |
 

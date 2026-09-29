@@ -14,6 +14,10 @@ const runIntegrationTests = Boolean(process.env.ASEPRITE_PATH);
 const executeFile = promisify(execFile);
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 const CREATE_GROUPED_LAYER_SCRIPT = join(testDirectory, "fixtures/create_grouped_layer.lua");
+const CREATE_OFFSET_CEL_SCRIPT = join(testDirectory, "fixtures/create_offset_cel.lua");
+const CREATE_OFFCANVAS_CEL_SCRIPT = join(testDirectory, "fixtures/create_offcanvas_cel.lua");
+const CREATE_INDEXED_SPRITE_SCRIPT = join(testDirectory, "fixtures/create_indexed_sprite.lua");
+const CREATE_INDEXED_BACKGROUND_SCRIPT = join(testDirectory, "fixtures/create_indexed_background.lua");
 
 async function createGroupedLayer(groupName, layerName) {
   await executeFile(process.env.ASEPRITE_PATH, [
@@ -22,6 +26,40 @@ async function createGroupedLayer(groupName, layerName) {
     "--script-param", `group_name=${groupName}`,
     "--script-param", `layer_name=${layerName}`,
     "--script", CREATE_GROUPED_LAYER_SCRIPT,
+  ]);
+}
+
+async function createOffsetCel(layerName) {
+  await executeFile(process.env.ASEPRITE_PATH, [
+    "--batch",
+    "--script-param", `input_path=${testSpritePath}`,
+    "--script-param", `layer_name=${layerName}`,
+    "--script", CREATE_OFFSET_CEL_SCRIPT,
+  ]);
+}
+
+async function createOffcanvasCel(layerName) {
+  await executeFile(process.env.ASEPRITE_PATH, [
+    "--batch",
+    "--script-param", `input_path=${testSpritePath}`,
+    "--script-param", `layer_name=${layerName}`,
+    "--script", CREATE_OFFCANVAS_CEL_SCRIPT,
+  ]);
+}
+
+async function createIndexedSprite(outputPath) {
+  await executeFile(process.env.ASEPRITE_PATH, [
+    "--batch",
+    "--script-param", `output_path=${outputPath}`,
+    "--script", CREATE_INDEXED_SPRITE_SCRIPT,
+  ]);
+}
+
+async function createIndexedBackground(outputPath) {
+  await executeFile(process.env.ASEPRITE_PATH, [
+    "--batch",
+    "--script-param", `output_path=${outputPath}`,
+    "--script", CREATE_INDEXED_BACKGROUND_SCRIPT,
   ]);
 }
 
@@ -124,4 +162,119 @@ test("excludes child pixels when their parent group is hidden", { skip: !runInte
 
   await server.setLayerVisibility({ input_path: testSpritePath, layer_name: "Hidden Details", visible: true });
   assert.ok((await server.inspectSprite({ input_path: testSpritePath })).pixels.some((pixel) => pixel.layer === "Grouped Pixel"));
+});
+
+test("draws compact primitives and verifies their pixels by layer", { skip: !runIntegrationTests }, async () => {
+  await server.drawRectangle({
+    input_path: testSpritePath,
+    x: 1,
+    y: 1,
+    width: 3,
+    height: 2,
+    color: "#112233",
+    layer_name: "Primitives",
+  });
+  await server.drawLine({
+    input_path: testSpritePath,
+    x1: 0,
+    y1: 0,
+    x2: 3,
+    y2: 3,
+    color: "#ABCDEF",
+    layer_name: "Primitives",
+  });
+  await server.erasePixels({
+    input_path: testSpritePath,
+    pixels: [{ x: 2, y: 1 }],
+    layer_name: "Primitives",
+  });
+  await server.fillRegion({
+    input_path: testSpritePath,
+    x: 15,
+    y: 15,
+    color: "#00FF00",
+    layer_name: "Flood Fill",
+  });
+
+  const inspected = await server.inspectSprite({ input_path: testSpritePath });
+  assert.ok(inspected.pixels.some((pixel) => pixel.layer === "Primitives" && pixel.x === 3 && pixel.y === 1 && pixel.color === "#112233FF"));
+  assert.ok(inspected.pixels.some((pixel) => pixel.layer === "Primitives" && pixel.x === 3 && pixel.y === 3 && pixel.color === "#ABCDEFFF"));
+  assert.ok(!inspected.pixels.some((pixel) => pixel.layer === "Primitives" && pixel.x === 2 && pixel.y === 1));
+  assert.ok(inspected.pixels.some((pixel) => pixel.layer === "Flood Fill" && pixel.x === 15 && pixel.y === 15 && pixel.color === "#00FF00FF"));
+});
+
+test("fills a region larger than one thousand pixels within the operation limit", { skip: !runIntegrationTests }, async () => {
+  const fillPath = join(tmpdir(), "aseprite-mcp-fill-limit.aseprite");
+  try {
+    await server.createSprite({ width: 33, height: 32, output_path: fillPath });
+    const result = await server.fillRegion({ input_path: fillPath, x: 0, y: 0, color: "#55AA00", layer_name: "Fill" });
+    assert.equal(result.pixelCount, 1056);
+    assert.equal((await server.inspectSprite({ input_path: fillPath })).pixels.filter((pixel) => pixel.layer === "Fill").length, 1056);
+  } finally {
+    await rm(fillPath, { force: true });
+  }
+});
+
+test("targets an existing nested image layer without creating a duplicate", { skip: !runIntegrationTests }, async () => {
+  await server.setLayerVisibility({ input_path: testSpritePath, layer_name: "Nested", visible: true });
+  await server.drawRectangle({ input_path: testSpritePath, x: 2, y: 2, width: 1, height: 1, color: "#123456", layer_name: "Nested" });
+  const inspected = await server.inspectSprite({ input_path: testSpritePath });
+  assert.equal(inspected.layers.filter((layer) => layer.name === "Nested").length, 1);
+  assert.ok(inspected.pixels.some((pixel) => pixel.layer === "Nested" && pixel.x === 2 && pixel.y === 2 && pixel.color === "#123456FF"));
+});
+
+test("draws inside the sprite canvas when the target cel is offset and cropped", { skip: !runIntegrationTests }, async () => {
+  await createOffsetCel("Offset Cel");
+  await server.drawRectangle({ input_path: testSpritePath, x: 0, y: 0, width: 1, height: 1, color: "#654321", layer_name: "Offset Cel" });
+  assert.ok((await server.inspectSprite({ input_path: testSpritePath })).pixels.some((pixel) => pixel.layer === "Offset Cel" && pixel.x === 0 && pixel.y === 0 && pixel.color === "#654321FF"));
+});
+
+test("preserves off-canvas cel artwork while drawing within sprite bounds", { skip: !runIntegrationTests }, async () => {
+  await createOffcanvasCel("Offcanvas Cel");
+  await server.drawRectangle({ input_path: testSpritePath, x: 15, y: 15, width: 1, height: 1, color: "#0000FF", layer_name: "Offcanvas Cel" });
+  const pixels = (await server.inspectSprite({ input_path: testSpritePath })).pixels.filter((pixel) => pixel.layer === "Offcanvas Cel");
+  assert.ok(pixels.some((pixel) => pixel.x === -1 && pixel.y === 0 && pixel.color === "#FF0000FF"));
+  assert.ok(pixels.some((pixel) => pixel.x === 0 && pixel.y === 0 && pixel.color === "#00FF00FF"));
+  assert.ok(pixels.some((pixel) => pixel.x === 15 && pixel.y === 15 && pixel.color === "#0000FFFF"));
+});
+
+test("does not turn indexed-sprite padding opaque", { skip: !runIntegrationTests }, async () => {
+  const indexedPath = join(tmpdir(), "aseprite-mcp-indexed.aseprite");
+  try {
+    await createIndexedSprite(indexedPath);
+    await server.drawRectangle({ input_path: indexedPath, x: 0, y: 0, width: 1, height: 1, color: "#FF0000", layer_name: "Indexed Sparse" });
+    const pixels = (await server.inspectSprite({ input_path: indexedPath })).pixels.filter((pixel) => pixel.layer === "Indexed Sparse");
+    assert.equal(pixels.length, 2);
+    assert.ok(pixels.some((pixel) => pixel.x === 0 && pixel.y === 0));
+    assert.ok(pixels.some((pixel) => pixel.x === 5 && pixel.y === 5));
+  } finally {
+    await rm(indexedPath, { force: true });
+  }
+});
+
+test("inspects opaque indexed background pixels at the transparent palette index", { skip: !runIntegrationTests }, async () => {
+  const indexedPath = join(tmpdir(), "aseprite-mcp-indexed-background.aseprite");
+  try {
+    await createIndexedBackground(indexedPath);
+    const pixels = (await server.inspectSprite({ input_path: indexedPath })).pixels.filter((pixel) => pixel.layer === "Background");
+    assert.equal(pixels.length, 4);
+    assert.ok(pixels.some((pixel) => pixel.x === 0 && pixel.y === 0 && pixel.color === "#FF0000FF"));
+  } finally {
+    await rm(indexedPath, { force: true });
+  }
+});
+
+test("rejects erasing a background layer without modifying it", { skip: !runIntegrationTests }, async () => {
+  const backgroundPath = join(tmpdir(), "aseprite-mcp-erase-background.aseprite");
+  try {
+    await createIndexedBackground(backgroundPath);
+    const before = await server.inspectSprite({ input_path: backgroundPath });
+    await assert.rejects(
+      () => server.erasePixels({ input_path: backgroundPath, pixels: [{ x: 0, y: 0 }], layer_name: "Background" }),
+      /cannot erase pixels from a background layer/,
+    );
+    assert.deepEqual(await server.inspectSprite({ input_path: backgroundPath }), before);
+  } finally {
+    await rm(backgroundPath, { force: true });
+  }
 });
