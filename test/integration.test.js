@@ -6,14 +6,21 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import * as server from "../server.js";
 
 const testSpritePath = join(tmpdir(), "aseprite-mcp-integration-test.aseprite");
 const testPngPath = join(tmpdir(), "aseprite-mcp-integration-test.png");
+const heartSpritePath = join(tmpdir(), "aseprite-mcp-heart-workflow-test.aseprite");
+const heartPngPath = join(tmpdir(), "aseprite-mcp-heart-workflow-test.png");
+const HEART_WORKFLOW_PROMPT = "Using the Aseprite MCP only, create a 16×16 pixel-art heart with separate `Outline`, `Base`, and `Shading` layers. Use 3–5 colors. Inspect the sprite after drawing, make at least one correction based on the inspection, then export it to PNG. Do not manually edit the sprite in Aseprite. Report the exact MCP tool sequence you used and the final output paths.";
+const HEART_WORKFLOW_OUTPUT_PATHS = ["/tmp/aseprite-mcp-heart.aseprite", "/tmp/aseprite-mcp-heart.png"];
 const runIntegrationTests = Boolean(process.env.ASEPRITE_PATH);
 const executeFile = promisify(execFile);
 const testDirectory = dirname(fileURLToPath(import.meta.url));
+const projectDirectory = dirname(testDirectory);
 const CREATE_GROUPED_LAYER_SCRIPT = join(testDirectory, "fixtures/create_grouped_layer.lua");
 const CREATE_OFFSET_CEL_SCRIPT = join(testDirectory, "fixtures/create_offset_cel.lua");
 const CREATE_OFFCANVAS_CEL_SCRIPT = join(testDirectory, "fixtures/create_offcanvas_cel.lua");
@@ -69,6 +76,27 @@ function assertArtworkIsPreserved(result) {
   assert.ok(result.pixels.some((pixel) => pixel.layer === "Artwork" && pixel.x === 7 && pixel.y === 3 && pixel.color === "#FF2A2AFF"));
 }
 
+async function withMcpClient(run) {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [join(projectDirectory, "server.js")],
+    cwd: projectDirectory,
+    env: { ASEPRITE_PATH: process.env.ASEPRITE_PATH },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "aseprite-mcp-heart-workflow-test", version: "1.0.0" });
+  await client.connect(transport);
+  try {
+    return await run(async (name, arguments_) => {
+      const result = await client.callTool({ name, arguments: arguments_ });
+      assert.equal(result.isError, undefined, `${name} must succeed: ${result.content[0]?.text}`);
+      return result.structuredContent;
+    });
+  } finally {
+    await client.close();
+  }
+}
+
 if (runIntegrationTests) {
   before(async () => {
     await server.createSprite({ width: 16, height: 16, output_path: testSpritePath });
@@ -103,6 +131,90 @@ test("exports a non-empty PNG without changing or overwriting the source sprite"
     () => server.exportPng({ input_path: testSpritePath, output_path: testPngPath }),
     /output_path already exists/,
   );
+});
+
+test("creates, inspects, corrects, and exports a layered 16 by 16 pixel-art heart using MCP operations only", { skip: !runIntegrationTests }, async () => {
+  await rm(heartSpritePath, { force: true });
+  await rm(heartPngPath, { force: true });
+
+  try {
+    const readme = await readFile(join(testDirectory, "..", "README.md"), "utf8");
+    assert.ok(readme.includes(HEART_WORKFLOW_PROMPT));
+    for (const outputPath of HEART_WORKFLOW_OUTPUT_PATHS) assert.ok(readme.includes(outputPath));
+
+    await withMcpClient(async (callTool) => {
+      await callTool("create_sprite", { width: 16, height: 16, output_path: heartSpritePath });
+      for (const layerName of ["Outline", "Base", "Shading"]) {
+        await callTool("create_layer", { input_path: heartSpritePath, layer_name: layerName });
+      }
+
+      await callTool("draw_pixels", {
+        input_path: heartSpritePath,
+        layer_name: "Outline",
+        pixels: [
+          { x: 4, y: 2, color: "#5C1234" }, { x: 5, y: 2, color: "#5C1234" }, { x: 6, y: 2, color: "#5C1234" },
+          { x: 9, y: 2, color: "#5C1234" }, { x: 10, y: 2, color: "#5C1234" }, { x: 11, y: 2, color: "#5C1234" },
+          { x: 3, y: 3, color: "#5C1234" }, { x: 7, y: 3, color: "#5C1234" }, { x: 8, y: 3, color: "#5C1234" }, { x: 12, y: 3, color: "#5C1234" },
+          { x: 2, y: 4, color: "#5C1234" }, { x: 13, y: 4, color: "#5C1234" },
+          { x: 2, y: 5, color: "#5C1234" }, { x: 13, y: 5, color: "#5C1234" },
+          { x: 3, y: 7, color: "#5C1234" }, { x: 12, y: 7, color: "#5C1234" },
+          { x: 4, y: 9, color: "#5C1234" }, { x: 11, y: 9, color: "#5C1234" },
+          { x: 5, y: 11, color: "#5C1234" }, { x: 10, y: 11, color: "#5C1234" },
+          { x: 6, y: 12, color: "#5C1234" }, { x: 9, y: 12, color: "#5C1234" }, { x: 7, y: 13, color: "#5C1234" }, { x: 8, y: 13, color: "#5C1234" },
+        ],
+      });
+      await callTool("draw_pixels", {
+      input_path: heartSpritePath,
+      layer_name: "Base",
+      pixels: [
+        { x: 4, y: 3, color: "#D6245A" }, { x: 5, y: 3, color: "#D6245A" }, { x: 6, y: 3, color: "#D6245A" },
+        { x: 9, y: 3, color: "#D6245A" }, { x: 10, y: 3, color: "#D6245A" }, { x: 11, y: 3, color: "#D6245A" },
+        { x: 3, y: 4, color: "#D6245A" }, { x: 4, y: 4, color: "#D6245A" }, { x: 5, y: 4, color: "#D6245A" }, { x: 6, y: 4, color: "#D6245A" }, { x: 7, y: 4, color: "#D6245A" }, { x: 8, y: 4, color: "#D6245A" }, { x: 9, y: 4, color: "#D6245A" }, { x: 10, y: 4, color: "#D6245A" }, { x: 11, y: 4, color: "#D6245A" }, { x: 12, y: 4, color: "#D6245A" },
+        { x: 3, y: 5, color: "#D6245A" }, { x: 4, y: 5, color: "#D6245A" }, { x: 5, y: 5, color: "#D6245A" }, { x: 6, y: 5, color: "#D6245A" }, { x: 7, y: 5, color: "#D6245A" }, { x: 8, y: 5, color: "#D6245A" }, { x: 9, y: 5, color: "#D6245A" }, { x: 10, y: 5, color: "#D6245A" }, { x: 11, y: 5, color: "#D6245A" }, { x: 12, y: 5, color: "#D6245A" },
+        { x: 4, y: 6, color: "#D6245A" }, { x: 5, y: 6, color: "#D6245A" }, { x: 6, y: 6, color: "#D6245A" }, { x: 7, y: 6, color: "#D6245A" }, { x: 8, y: 6, color: "#D6245A" }, { x: 9, y: 6, color: "#D6245A" }, { x: 10, y: 6, color: "#D6245A" }, { x: 11, y: 6, color: "#D6245A" },
+        { x: 5, y: 7, color: "#D6245A" }, { x: 6, y: 7, color: "#D6245A" }, { x: 7, y: 7, color: "#D6245A" }, { x: 8, y: 7, color: "#D6245A" }, { x: 9, y: 7, color: "#D6245A" }, { x: 10, y: 7, color: "#D6245A" },
+        { x: 5, y: 8, color: "#D6245A" }, { x: 6, y: 8, color: "#D6245A" }, { x: 7, y: 8, color: "#D6245A" }, { x: 8, y: 8, color: "#D6245A" }, { x: 9, y: 8, color: "#D6245A" }, { x: 10, y: 8, color: "#D6245A" },
+        { x: 6, y: 9, color: "#D6245A" }, { x: 7, y: 9, color: "#D6245A" }, { x: 8, y: 9, color: "#D6245A" }, { x: 9, y: 9, color: "#D6245A" },
+        { x: 6, y: 10, color: "#D6245A" }, { x: 7, y: 10, color: "#D6245A" }, { x: 8, y: 10, color: "#D6245A" }, { x: 9, y: 10, color: "#D6245A" },
+        { x: 7, y: 11, color: "#D6245A" }, { x: 8, y: 11, color: "#D6245A" }, { x: 7, y: 12, color: "#D6245A" }, { x: 8, y: 12, color: "#D6245A" },
+      ],
+      });
+      await callTool("draw_pixels", {
+      input_path: heartSpritePath,
+      layer_name: "Shading",
+      pixels: [
+        { x: 10, y: 6, color: "#A50F3D" }, { x: 9, y: 7, color: "#A50F3D" }, { x: 8, y: 8, color: "#A50F3D" }, { x: 8, y: 9, color: "#A50F3D" }, { x: 8, y: 10, color: "#A50F3D" },
+      ],
+      });
+
+      const beforeCorrection = await callTool("inspect_sprite", { input_path: heartSpritePath });
+    assert.equal(beforeCorrection.width, 16);
+    assert.equal(beforeCorrection.height, 16);
+    assert.deepEqual(["Outline", "Base", "Shading"].every((name) => beforeCorrection.layers.some((layer) => layer.name === name)), true);
+    assert.ok(!beforeCorrection.pixels.some((pixel) => pixel.layer === "Shading" && pixel.x === 5 && pixel.y === 4));
+
+      await callTool("draw_pixels", {
+      input_path: heartSpritePath,
+      layer_name: "Shading",
+      pixels: [{ x: 5, y: 4, color: "#FF8AB5" }],
+      });
+
+      const afterCorrection = await callTool("inspect_sprite", { input_path: heartSpritePath });
+    const colors = new Set(afterCorrection.pixels.map((pixel) => pixel.color));
+    assert.deepEqual([...colors].sort(), ["#5C1234FF", "#A50F3DFF", "#D6245AFF", "#FF8AB5FF"]);
+    assert.ok(afterCorrection.pixels.some((pixel) => pixel.layer === "Shading" && pixel.x === 5 && pixel.y === 4 && pixel.color === "#FF8AB5FF"));
+
+      const exportResult = await callTool("export_png", { input_path: heartSpritePath, output_path: heartPngPath });
+      assert.equal(exportResult.output_path, heartPngPath);
+      const png = await readFile(heartPngPath);
+      assert.deepEqual(png.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      assert.equal(png.readUInt32BE(16), 16);
+      assert.equal(png.readUInt32BE(20), 16);
+    });
+  } finally {
+    await rm(heartSpritePath, { force: true });
+    await rm(heartPngPath, { force: true });
+  }
 });
 
 test("creates, draws, and inspects a sprite without changing it during inspection", { skip: !runIntegrationTests }, async () => {

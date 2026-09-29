@@ -165,6 +165,56 @@ Create a 16 by 16 Aseprite sprite at /tmp/aseprite-mcp-example.aseprite.
 Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect it and show the metadata.
 ```
 
+## End-to-end pixel-art heart example
+
+This is a complete MCP-only acceptance flow. It creates a 16×16 heart with
+separate `Outline`, `Base`, and `Shading` layers, uses four colors, inspects
+the result, applies a correction, exports PNG, and opens the export for visual
+review. Do not open or edit the sprite manually in Aseprite during this flow.
+
+Give your MCP client this prompt:
+
+```text
+Using the Aseprite MCP only, create a 16×16 pixel-art heart with separate `Outline`, `Base`, and `Shading` layers. Use 3–5 colors. Inspect the sprite after drawing, make at least one correction based on the inspection, then export it to PNG. Do not manually edit the sprite in Aseprite. Report the exact MCP tool sequence you used and the final output paths.
+```
+
+For a repeatable run, use these paths (delete either first if it already
+exists):
+
+```text
+/tmp/aseprite-mcp-heart.aseprite
+/tmp/aseprite-mcp-heart.png
+```
+
+Use this exact MCP tool sequence:
+
+1. `create_sprite` — `{ "width": 16, "height": 16, "output_path": "/tmp/aseprite-mcp-heart.aseprite" }`
+2. `create_layer` three times — one call each for `Outline`, `Base`, and
+   `Shading`, all with `input_path: "/tmp/aseprite-mcp-heart.aseprite"`.
+3. `draw_pixels` on `Outline` with `#5C1234` for the heart perimeter:
+   `(4,2) (5,2) (6,2) (9,2) (10,2) (11,2) (3,3) (7,3) (8,3) (12,3) (2,4)
+   (13,4) (2,5) (13,5) (3,7) (12,7) (4,9) (11,9) (5,11) (10,11) (6,12)
+   (9,12) (7,13) (8,13)`.
+4. `draw_pixels` on `Base` with `#D6245A` for these filled rows:
+   `y=3, x=4..6 and x=9..11`; `y=4..5, x=3..12`; `y=6, x=4..11`;
+   `y=7..8, x=5..10`; `y=9..10, x=6..9`; `y=11..12, x=7..8`.
+5. `draw_pixels` on `Shading` with `#A50F3D` at `(10,6) (9,7) (8,8)
+   (8,9) (8,10)`.
+6. `inspect_sprite` — confirm the 16×16 dimensions, all three named layers,
+   and the initial three colors. Inspection also reveals that the highlight at
+   `(5,4)` is absent.
+7. `draw_pixels` on `Shading` with `#FF8AB5` at `(5,4)` to correct that
+   missing highlight.
+8. `inspect_sprite` again — confirm the corrected `Shading` pixel and the
+   four-color palette: `#5C1234`, `#D6245A`, `#A50F3D`, and `#FF8AB5`.
+9. `export_png` — `{ "input_path": "/tmp/aseprite-mcp-heart.aseprite", "output_path": "/tmp/aseprite-mcp-heart.png" }`.
+10. Open `/tmp/aseprite-mcp-heart.png` in the client or an image viewer and
+    review it at native resolution. The final output paths are
+    `/tmp/aseprite-mcp-heart.aseprite` and `/tmp/aseprite-mcp-heart.png`.
+
+The Aseprite-backed integration suite contains the same workflow and verifies
+the layers, four colors, correction, and PNG signature automatically.
+
 | Check | Codex | Claude Code |
 | --- | --- | --- |
 | Connect and discover all twelve tools | Manual verification required | Manual verification required |
