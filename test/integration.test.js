@@ -194,15 +194,28 @@ test("creates, inspects, corrects, and exports a layered 16 by 16 pixel-art hear
     assert.ok(!beforeCorrection.pixels.some((pixel) => pixel.layer === "Shading" && pixel.x === 5 && pixel.y === 4));
 
       await callTool("draw_pixels", {
-      input_path: heartSpritePath,
-      layer_name: "Shading",
-      pixels: [{ x: 5, y: 4, color: "#FF8AB5" }],
+        input_path: heartSpritePath,
+        layer_name: "Outline",
+        pixels: [{ x: 3, y: 6, color: "#5C1234" }, { x: 12, y: 6, color: "#5C1234" }, { x: 4, y: 8, color: "#5C1234" }, { x: 11, y: 8, color: "#5C1234" }, { x: 5, y: 10, color: "#5C1234" }, { x: 10, y: 10, color: "#5C1234" }],
+      });
+      await callTool("draw_pixels", {
+        input_path: heartSpritePath,
+        layer_name: "Base",
+        pixels: [{ x: 4, y: 7, color: "#D6245A" }, { x: 11, y: 7, color: "#D6245A" }, { x: 5, y: 9, color: "#D6245A" }, { x: 10, y: 9, color: "#D6245A" }, { x: 6, y: 11, color: "#D6245A" }, { x: 9, y: 11, color: "#D6245A" }],
+      });
+      await callTool("draw_pixels", {
+        input_path: heartSpritePath,
+        layer_name: "Shading",
+        pixels: [{ x: 5, y: 4, color: "#FF8AB5" }],
       });
 
-      const afterCorrection = await callTool("inspect_sprite", { input_path: heartSpritePath });
+    const afterCorrection = await callTool("inspect_sprite", { input_path: heartSpritePath });
     const colors = new Set(afterCorrection.pixels.map((pixel) => pixel.color));
     assert.deepEqual([...colors].sort(), ["#5C1234FF", "#A50F3DFF", "#D6245AFF", "#FF8AB5FF"]);
     assert.ok(afterCorrection.pixels.some((pixel) => pixel.layer === "Shading" && pixel.x === 5 && pixel.y === 4 && pixel.color === "#FF8AB5FF"));
+    for (const [x, y] of [[3, 6], [12, 6], [4, 7], [11, 7], [4, 8], [11, 8], [5, 9], [10, 9], [5, 10], [10, 10], [6, 11], [9, 11]]) {
+      assert.ok(afterCorrection.pixels.some((pixel) => pixel.x === x && pixel.y === y), `heart must not have a transparent gap at (${x}, ${y})`);
+    }
 
       const exportResult = await callTool("export_png", { input_path: heartSpritePath, output_path: heartPngPath });
       assert.equal(exportResult.output_path, heartPngPath);

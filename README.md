@@ -201,14 +201,20 @@ Use this exact MCP tool sequence:
 5. `draw_pixels` on `Shading` with `#A50F3D` at `(10,6) (9,7) (8,8)
    (8,9) (8,10)`.
 6. `inspect_sprite` — confirm the 16×16 dimensions, all three named layers,
-   and the initial three colors. Inspection also reveals that the highlight at
-   `(5,4)` is absent.
-7. `draw_pixels` on `Shading` with `#FF8AB5` at `(5,4)` to correct that
-   missing highlight.
-8. `inspect_sprite` again — confirm the corrected `Shading` pixel and the
-   four-color palette: `#5C1234`, `#D6245A`, `#A50F3D`, and `#FF8AB5`.
-9. `export_png` — `{ "input_path": "/tmp/aseprite-mcp-heart.aseprite", "output_path": "/tmp/aseprite-mcp-heart.png" }`.
-10. Open `/tmp/aseprite-mcp-heart.png` in the client or an image viewer and
+   and the initial three colors. Inspection reveals transparent gaps where the
+   lower outline contracts ahead of the base: `(3,6) (12,6) (4,7) (11,7)
+   (4,8) (11,8) (5,9) (10,9) (5,10) (10,10) (6,11) (9,11)`.
+7. `draw_pixels` on `Outline` with `#5C1234` at `(3,6) (12,6) (4,8)
+   (11,8) (5,10) (10,10)`, then `draw_pixels` on `Base` with `#D6245A` at
+   `(4,7) (11,7) (5,9) (10,9) (6,11) (9,11)`. These two calls correct the
+   silhouette and restore its continuous dark outline.
+8. Optionally, `draw_pixels` on `Shading` with `#FF8AB5` at `(5,4)` for a
+   highlight; this is polish, not the required correction.
+9. `inspect_sprite` again — confirm all lower-side gap coordinates contain a
+   pixel, the outline is continuous, and the four-color palette is
+   `#5C1234`, `#D6245A`, `#A50F3D`, and `#FF8AB5`.
+10. `export_png` — `{ "input_path": "/tmp/aseprite-mcp-heart.aseprite", "output_path": "/tmp/aseprite-mcp-heart.png" }`.
+11. Open `/tmp/aseprite-mcp-heart.png` in the client or an image viewer and
     review it at native resolution. The final output paths are
     `/tmp/aseprite-mcp-heart.aseprite` and `/tmp/aseprite-mcp-heart.png`.
 
