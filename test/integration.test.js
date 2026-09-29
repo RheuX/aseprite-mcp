@@ -247,6 +247,59 @@ test("creates, draws, and inspects a sprite without changing it during inspectio
   assert.equal(result.pixelsTruncated, false);
 });
 
+test("returns a visible composited grid with stable color symbols", { skip: !runIntegrationTests }, async () => {
+  const gridSpritePath = join(tmpdir(), "aseprite-mcp-composite-grid-test.aseprite");
+  try {
+    await rm(gridSpritePath, { force: true });
+    await server.createSprite({ width: 4, height: 3, output_path: gridSpritePath });
+    await server.drawPixels({
+      input_path: gridSpritePath,
+      layer_name: "Base",
+      pixels: [{ x: 0, y: 0, color: "#112233" }, { x: 2, y: 1, color: "#445566" }, { x: 3, y: 2, color: "#445566" }],
+    });
+    await server.drawPixels({
+      input_path: gridSpritePath,
+      layer_name: "Top",
+      pixels: [{ x: 0, y: 0, color: "#AABBCC" }],
+    });
+    await server.drawPixels({
+      input_path: gridSpritePath,
+      layer_name: "Hidden",
+      pixels: [{ x: 1, y: 1, color: "#FF0000" }],
+    });
+    await server.setLayerVisibility({ input_path: gridSpritePath, layer_name: "Hidden", visible: false });
+
+    const first = await server.inspectSprite({ input_path: gridSpritePath });
+    const second = await server.inspectSprite({ input_path: gridSpritePath });
+
+    assert.deepEqual(first.composite_grid, ["A...", "..B.", "...B"]);
+    assert.deepEqual(first.composite_grid_legend, { A: "#AABBCCFF", B: "#445566FF" });
+    assert.equal(first.composite_grid_omitted, false);
+    assert.equal(first.composite_grid.length, first.height);
+    for (const row of first.composite_grid) assert.equal(row.length, first.width);
+    assert.deepEqual(second.composite_grid, first.composite_grid);
+    assert.deepEqual(second.composite_grid_legend, first.composite_grid_legend);
+    assert.ok(!Object.values(first.composite_grid_legend).includes("#FF0000FF"));
+  } finally {
+    await rm(gridSpritePath, { force: true });
+  }
+});
+
+test("omits the composited grid for sprites larger than 64 by 64", { skip: !runIntegrationTests }, async () => {
+  const oversizedSpritePath = join(tmpdir(), "aseprite-mcp-oversized-grid-test.aseprite");
+  try {
+    await rm(oversizedSpritePath, { force: true });
+    await server.createSprite({ width: 65, height: 1, output_path: oversizedSpritePath });
+    const inspected = await server.inspectSprite({ input_path: oversizedSpritePath });
+
+    assert.equal(inspected.composite_grid, null);
+    assert.deepEqual(inspected.composite_grid_legend, {});
+    assert.equal(inspected.composite_grid_omitted, true);
+  } finally {
+    await rm(oversizedSpritePath, { force: true });
+  }
+});
+
 test("creates, renames, hides, and deletes a layer", { skip: !runIntegrationTests }, async () => {
   await server.createLayer({ input_path: testSpritePath, layer_name: "Outline" });
   let inspected = await server.inspectSprite({ input_path: testSpritePath });
@@ -403,9 +456,12 @@ test("inspects opaque indexed background pixels at the transparent palette index
   const indexedPath = join(tmpdir(), "aseprite-mcp-indexed-background.aseprite");
   try {
     await createIndexedBackground(indexedPath);
-    const pixels = (await server.inspectSprite({ input_path: indexedPath })).pixels.filter((pixel) => pixel.layer === "Background");
+    const inspected = await server.inspectSprite({ input_path: indexedPath });
+    const pixels = inspected.pixels.filter((pixel) => pixel.layer === "Background");
     assert.equal(pixels.length, 4);
     assert.ok(pixels.some((pixel) => pixel.x === 0 && pixel.y === 0 && pixel.color === "#FF0000FF"));
+    assert.deepEqual(inspected.composite_grid, ["AA", "AA"]);
+    assert.deepEqual(inspected.composite_grid_legend, { A: "#FF0000FF" });
   } finally {
     await rm(indexedPath, { force: true });
   }
