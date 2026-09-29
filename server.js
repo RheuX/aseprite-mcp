@@ -70,6 +70,10 @@ export const DRAW_PIXELS_INPUT_SCHEMA = z.strictObject({
 export const INSPECT_SPRITE_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
 });
+export const EXPORT_PNG_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  output_path: z.string(),
+});
 export const DRAW_RECTANGLE_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   x: coordinateSchema("x"),
@@ -180,6 +184,12 @@ const SET_LAYER_VISIBILITY_SUCCESS_SCHEMA = z.strictObject({
   layer_name: z.string(),
   visible: z.boolean(),
 });
+const EXPORT_PNG_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  output_path: z.string(),
+  bytes: z.number().int().positive(),
+});
 
 function parseToolInput(schema, input) {
   const result = schema.safeParse(input);
@@ -259,6 +269,21 @@ export function validateInspectSpriteInput(input) {
     throw new Error("input_path must end with .aseprite");
   }
   return { inputPath: resolvedInputPath };
+}
+
+export function validateExportPngInput(input) {
+  const { input_path: inputPath, output_path: outputPath } = parseToolInput(EXPORT_PNG_INPUT_SCHEMA, input);
+  if (!isAbsolute(inputPath)) throw new Error("input_path must be an absolute path");
+  if (!isAbsolute(outputPath)) throw new Error("output_path must be an absolute path");
+  const resolvedInputPath = resolve(inputPath);
+  const resolvedOutputPath = resolve(outputPath);
+  if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
+    throw new Error("input_path must end with .aseprite");
+  }
+  if (extname(resolvedOutputPath).toLowerCase() !== ".png") {
+    throw new Error("output_path must end with .png");
+  }
+  return { inputPath: resolvedInputPath, outputPath: resolvedOutputPath };
 }
 
 function validateLayerOperationInput(schema, input) {
@@ -581,6 +606,43 @@ export async function inspectSprite(input) {
   return parseInspectResult(result.stdout);
 }
 
+export async function exportPng(input) {
+  const { inputPath, outputPath } = validateExportPngInput(input);
+  const outputDirectory = dirname(outputPath);
+  await assertExistingReadableSprite(inputPath);
+  await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
+    throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
+  });
+  await access(outputDirectory, constants.W_OK).catch(() => {
+    throw new Error(`Output directory is not writable: ${outputDirectory}`);
+  });
+  try {
+    await lstat(outputPath);
+    throw new Error(`output_path already exists: ${outputPath}`);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  try {
+    await executeFile(ASEPRITE_EXECUTABLE, ["--batch", inputPath, "--save-as", outputPath], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  let outputInfo;
+  try {
+    outputInfo = await lstat(outputPath);
+  } catch {
+    throw new Error(`Aseprite exited successfully but did not create: ${outputPath}`);
+  }
+  if (!outputInfo.isFile() || outputInfo.isSymbolicLink() || outputInfo.size === 0) {
+    throw new Error(`Aseprite output is not a non-empty regular file: ${outputPath}`);
+  }
+  return { inputPath, outputPath, bytes: outputInfo.size };
+}
+
 export async function startServer() {
   const server = new McpServer({ name: "aseprite-mcp", version: "0.1.0" });
   server.registerTool(
@@ -748,6 +810,25 @@ export async function startServer() {
           structuredContent: result,
           content: [{ type: "text", text: JSON.stringify(result) }],
         };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_png",
+    {
+      title: "Export Aseprite Sprite as PNG",
+      description: "Exports an existing .aseprite sprite to a new PNG file using Aseprite's non-interactive batch mode. Refuses to overwrite an existing output path.",
+      inputSchema: EXPORT_PNG_INPUT_SCHEMA,
+      outputSchema: EXPORT_PNG_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await exportPng(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, output_path: result.outputPath, bytes: result.bytes };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
       }
