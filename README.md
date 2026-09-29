@@ -176,6 +176,20 @@ sprites larger than 64×64, `composite_grid` is `null`,
 `composite_grid_legend` is empty, and `composite_grid_omitted` is `true`; all
 existing inspection metadata and per-layer pixel data remain available.
 
+### Required composite audit for sprite artwork
+
+For every sprite created or edited with this project, the composited
+frame-zero image is the source of truth for visual review. Before an asset is
+considered ready, inspect `composite_grid` and its legend for a continuous
+silhouette, unintended transparent gaps, detached pixels, and incorrect
+overdraw. Then review a magnified nearest-neighbor render of the composited
+image for readability, palette hierarchy, and transparency. Do not approve an
+asset solely from its layers, draw commands, or file metadata.
+
+If either review reveals an issue, correct the sprite and repeat both
+composite checks. Per-layer inspection remains useful for diagnosis but does
+not replace this audit.
+
 ```json
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}
 ```
@@ -226,9 +240,10 @@ Use this exact MCP tool sequence:
    `y=7..8, x=5..10`; `y=9..10, x=6..9`; `y=11..12, x=7..8`.
 5. `draw_pixels` on `Shading` with `#A50F3D` at `(10,6) (9,7) (8,8)
    (8,9) (8,10)`.
-6. `inspect_sprite` — confirm the 16×16 dimensions, all three named layers,
-   and the initial three colors. Inspection reveals transparent gaps where the
-   lower outline contracts ahead of the base: `(3,6) (12,6) (4,7) (11,7)
+6. `inspect_sprite` — review the composited grid first, then confirm the
+   16×16 dimensions, all three named layers, and the initial three colors.
+   The composite reveals transparent gaps where the lower outline contracts
+   ahead of the base: `(3,6) (12,6) (4,7) (11,7)
    (4,8) (11,8) (5,9) (10,9) (5,10) (10,10) (6,11) (9,11)`.
 7. `draw_pixels` on `Outline` with `#5C1234` at `(3,6) (12,6) (4,8)
    (11,8) (5,10) (10,10)`, then `draw_pixels` on `Base` with `#D6245A` at
@@ -236,12 +251,13 @@ Use this exact MCP tool sequence:
    silhouette and restore its continuous dark outline.
 8. Optionally, `draw_pixels` on `Shading` with `#FF8AB5` at `(5,4)` for a
    highlight; this is polish, not the required correction.
-9. `inspect_sprite` again — confirm all lower-side gap coordinates contain a
-   pixel, the outline is continuous, and the four-color palette is
+9. `inspect_sprite` again — confirm from the composite that all lower-side
+   gap coordinates contain a pixel and the outline is continuous; then
+   confirm the four-color palette is
    `#5C1234`, `#D6245A`, `#A50F3D`, and `#FF8AB5`.
 10. `export_png` — `{ "input_path": "/tmp/aseprite-mcp-heart.aseprite", "output_path": "/tmp/aseprite-mcp-heart.png" }`.
-11. Open `/tmp/aseprite-mcp-heart.png` in the client or an image viewer and
-    review it at native resolution. The final output paths are
+11. Open a magnified nearest-neighbor composite preview in the client or an
+    image viewer and review it visually. The final output paths are
     `/tmp/aseprite-mcp-heart.aseprite` and `/tmp/aseprite-mcp-heart.png`.
 
 The Aseprite-backed integration suite contains the same workflow and verifies
