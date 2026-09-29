@@ -16,6 +16,7 @@ const {
   validateErasePixelsInput,
   validateExportPngInput,
   validateFillRegionInput,
+  validateReplaceColorInput,
   validateRenameLayerInput,
   validateSetLayerVisibilityInput,
 } = server;
@@ -104,6 +105,42 @@ test("validates structured pixel colors for drawing", () => {
   assert.equal(result.inputPath, testSpritePath);
   assert.equal(result.layerName, "Artwork");
   assert.deepEqual(result.pixels[1], { x: 8, y: 3, color: "#AA000080" });
+});
+
+test("validates a palette color replacement request", () => {
+  assert.deepEqual(
+    validateReplaceColorInput({
+      input_path: testSpritePath,
+      from_color: "#FF0000",
+      to_color: "#00FF0080",
+      layer_name: "Artwork",
+    }),
+    {
+      inputPath: testSpritePath,
+      fromColor: "#FF0000",
+      toColor: "#00FF0080",
+      layerName: "Artwork",
+    },
+  );
+});
+
+test("rejects malformed and unknown palette replacement input", () => {
+  assert.throws(
+    () => validateReplaceColorInput({
+      input_path: testSpritePath,
+      from_color: "red",
+      to_color: "#00FF00",
+    }),
+    /color must be #RRGGBB or #RRGGBBAA/,
+  );
+  assert.throws(
+    () => validateReplaceColorInput({
+      input_path: testSpritePath,
+      from_color: "#FF0000",
+      to_color: "#00FF00",
+      unexpected: true,
+    }),
+  );
 });
 
 test("rejects malformed pixels and invalid hex colors", () => {

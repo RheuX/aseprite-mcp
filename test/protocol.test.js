@@ -46,6 +46,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "fill_region",
       "inspect_sprite",
       "rename_layer",
+      "replace_color",
       "set_layer_visibility",
     ],
   );
@@ -84,6 +85,12 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.ok(inspectSprite.outputSchema.properties.composite_grid);
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_legend);
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_omitted);
+  assert.ok(inspectSprite.outputSchema.properties.colors);
+
+  const replaceColor = tools.find(({ name }) => name === "replace_color");
+  assertStrictSuccessSchema(replaceColor.outputSchema, ["input_path", "pixel_count", "layer_name"]);
+  assert.equal(replaceColor.inputSchema.properties.from_color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
+  assert.equal(replaceColor.inputSchema.properties.to_color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
 
   const createLayer = tools.find(({ name }) => name === "create_layer");
   assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name"]);

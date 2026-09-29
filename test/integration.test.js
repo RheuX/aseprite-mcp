@@ -245,6 +245,55 @@ test("creates, draws, and inspects a sprite without changing it during inspectio
   assert.ok(result.pixels.some((pixel) => pixel.color === "#FF2A2AFF"));
   assert.equal(result.pixelRepresentation, "layer-specific-frame");
   assert.equal(result.pixelsTruncated, false);
+  assert.deepEqual(result.colors, [{ color: "#FF2A2AFF", pixel_count: 1 }]);
+});
+
+test("replaces an exact color globally or on one layer with the changed-pixel count", { skip: !runIntegrationTests }, async () => {
+  const paletteSpritePath = join(tmpdir(), "aseprite-mcp-palette-editing-test.aseprite");
+  try {
+    await rm(paletteSpritePath, { force: true });
+    await server.createSprite({ width: 3, height: 2, output_path: paletteSpritePath });
+    await server.drawPixels({
+      input_path: paletteSpritePath,
+      layer_name: "Base",
+      pixels: [{ x: 0, y: 0, color: "#AA0000" }, { x: 1, y: 0, color: "#AA0000" }, { x: 2, y: 0, color: "#0000AA" }],
+    });
+    await server.drawPixels({
+      input_path: paletteSpritePath,
+      layer_name: "Highlights",
+      pixels: [{ x: 0, y: 0, color: "#AA0000" }],
+    });
+
+    const noOpResult = await server.replaceColor({
+      input_path: paletteSpritePath,
+      from_color: "#AA0000",
+      to_color: "#AA0000",
+      layer_name: "Base",
+    });
+    assert.equal(noOpResult.pixelCount, 0);
+
+    const layerResult = await server.replaceColor({
+      input_path: paletteSpritePath,
+      from_color: "#AA0000",
+      to_color: "#00AA00",
+      layer_name: "Base",
+    });
+    assert.equal(layerResult.pixelCount, 2);
+
+    const globalResult = await server.replaceColor({
+      input_path: paletteSpritePath,
+      from_color: "#AA0000",
+      to_color: "#00AA00",
+    });
+    assert.equal(globalResult.pixelCount, 1);
+
+    const inspected = await server.inspectSprite({ input_path: paletteSpritePath });
+    assert.deepEqual(inspected.colors, [{ color: "#00AA00FF", pixel_count: 2 }, { color: "#0000AAFF", pixel_count: 1 }]);
+    assert.deepEqual(inspected.composite_grid, ["AAB", "..."]);
+    assert.deepEqual(inspected.composite_grid_legend, { A: "#00AA00FF", B: "#0000AAFF" });
+  } finally {
+    await rm(paletteSpritePath, { force: true });
+  }
 });
 
 test("returns a visible composited grid with stable color symbols", { skip: !runIntegrationTests }, async () => {

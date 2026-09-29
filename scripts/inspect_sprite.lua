@@ -86,6 +86,30 @@ local function composite_grid(sprite)
   return rows, legend, false
 end
 
+local function color_summary(sprite)
+  local image = Image(sprite)
+  local counts = {}
+  local colors = {}
+  for y = 0, sprite.height - 1 do
+    for x = 0, sprite.width - 1 do
+      local pixel = image:getPixel(x, y)
+      local is_visible = image.colorMode == ColorMode.INDEXED
+        and pixel ~= image.spec.transparentColor
+        or Color(pixel).alpha > 0
+      if is_visible then
+        local color_key = color_string(pixel_color(sprite, image, pixel))
+        if not counts[color_key] then table.insert(colors, color_key) end
+        counts[color_key] = (counts[color_key] or 0) + 1
+      end
+    end
+  end
+  local result = {}
+  for _, color_key in ipairs(colors) do
+    table.insert(result, { color = color_key, pixel_count = counts[color_key] })
+  end
+  return result
+end
+
 local function visit_layers(layers, ancestor_visible, visitor)
   for _, layer in ipairs(layers) do
     local is_visible = ancestor_visible and layer.isVisible
@@ -149,6 +173,7 @@ local result = {
   composite_grid = grid,
   composite_grid_legend = grid_legend,
   composite_grid_omitted = grid_omitted,
+  colors = color_summary(sprite),
 }
 
 sprite:close()

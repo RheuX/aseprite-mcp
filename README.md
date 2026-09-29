@@ -16,7 +16,8 @@ This prototype currently provides:
 - `draw_line` — draw a Bresenham line with one compact call.
 - `erase_pixels` — deterministically make selected pixels transparent.
 - `fill_region` — flood-fill one bounded connected region.
-- `inspect_sprite` — read frame-zero metadata and visible per-layer pixels.
+- `replace_color` — replace one exact visible RGB(A) color across frame-zero image layers.
+- `inspect_sprite` — read frame-zero metadata, visible per-layer pixels, and composited color usage.
 - `create_layer` — add a named image layer to an existing sprite.
 - `rename_layer` — rename one exactly matched layer.
 - `delete_layer` — delete one exactly matched layer.
@@ -98,7 +99,7 @@ available to every local Claude Code project.
 
 ## Verify a client connection
 
-In either client, confirm all twelve tools are available, then run this chain
+In either client, confirm all thirteen tools are available, then run this chain
 with an absolute, writable temporary path:
 
 1. `create_sprite` with `width: 16`, `height: 16`, and
@@ -149,6 +150,33 @@ order; when supplied,
 it targets that image layer or creates it when it does not yet exist.
 `erase_pixels` rejects background-layer targets because background layers
 cannot represent transparent pixels.
+
+### Inspect and revise a sprite palette
+
+`inspect_sprite` also returns `colors`: the visible composited frame-zero
+colors in stable top-to-bottom, left-to-right first-use order, with their
+visible pixel counts. It is read-only and does not modify the sprite.
+
+```json
+"colors": [
+  {"color":"#D6245AFF","pixel_count":42},
+  {"color":"#FF8AB5FF","pixel_count":6}
+]
+```
+
+Use `replace_color` to replace exact RGB or RGBA values. It returns the number
+of source pixels changed. Omitting `layer_name` replaces across every
+frame-zero image layer; supplying it requires one exact image-layer match.
+This first version supports RGB sprites only and ignores fully transparent
+pixels as non-palette entries.
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","from_color":"#D6245A","to_color":"#7B1E3A"}
+```
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","from_color":"#FF8AB5","to_color":"#FFE1EC","layer_name":"Highlights"}
+```
 
 ### Read a composited sprite grid
 
