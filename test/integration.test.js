@@ -94,6 +94,10 @@ test("exports a non-empty PNG without changing or overwriting the source sprite"
   assert.equal(result.outputPath, testPngPath);
   assert.equal(result.bytes, output.size);
   assert.ok(output.size > 0);
+  assert.deepEqual(
+    (await readFile(testPngPath)).subarray(0, 8),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  );
   assert.deepEqual(await readFile(testSpritePath), sourceBefore);
   await assert.rejects(
     () => server.exportPng({ input_path: testSpritePath, output_path: testPngPath }),
