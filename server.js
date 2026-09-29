@@ -32,12 +32,14 @@ const DRAW_PIXELS_SCRIPT = resolve(projectDirectory, "scripts/draw_pixels.lua");
 const DRAW_PRIMITIVES_SCRIPT = resolve(projectDirectory, "scripts/draw_primitives.lua");
 const INSPECT_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/inspect_sprite.lua");
 const MANAGE_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/manage_layers.lua");
+const REPLACE_COLOR_SCRIPT = resolve(projectDirectory, "scripts/replace_color.lua");
 const MAX_DIMENSION = 16384;
 const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const INSPECT_RESULT_PREFIX = "__ASEPRITE_MCP_INSPECT_JSON__";
 const DRAW_RESULT_PREFIX = "__ASEPRITE_MCP_DRAW_RESULT__";
+const REPLACE_COLOR_RESULT_PREFIX = "__ASEPRITE_MCP_REPLACE_COLOR_RESULT__";
 const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .min(1, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
@@ -106,6 +108,12 @@ export const FILL_REGION_INPUT_SCHEMA = z.strictObject({
   color: colorSchema,
   layer_name: OPTIONAL_LAYER_SCHEMA,
 });
+export const REPLACE_COLOR_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  from_color: colorSchema,
+  to_color: colorSchema,
+  layer_name: OPTIONAL_LAYER_SCHEMA,
+});
 export const CREATE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   layer_name: LAYER_NAME_SCHEMA,
@@ -141,6 +149,12 @@ const DRAW_PRIMITIVE_SUCCESS_SCHEMA = z.strictObject({
   pixel_count: z.number().int().nonnegative(),
   layer_name: z.string().nullable(),
 });
+const REPLACE_COLOR_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  pixel_count: z.number().int().nonnegative(),
+  layer_name: z.string().nullable(),
+});
 const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
@@ -164,6 +178,10 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   composite_grid: z.array(z.string()).nullable(),
   composite_grid_legend: z.record(z.string(), z.string().regex(HEX_COLOR)),
   composite_grid_omitted: z.boolean(),
+  colors: z.array(z.strictObject({
+    color: z.string().regex(HEX_COLOR),
+    pixel_count: z.number().int().positive(),
+  })),
 });
 const CREATE_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
@@ -260,6 +278,16 @@ export function validateErasePixelsInput(input) {
 
 export function validateFillRegionInput(input) {
   return validatePrimitiveInput(FILL_REGION_INPUT_SCHEMA, input);
+}
+
+export function validateReplaceColorInput(input) {
+  const { input_path: inputPath, from_color: fromColor, to_color: toColor, layer_name: layerName } = parseToolInput(REPLACE_COLOR_INPUT_SCHEMA, input);
+  if (!isAbsolute(inputPath)) throw new Error("input_path must be an absolute path");
+  const resolvedInputPath = resolve(inputPath);
+  if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
+    throw new Error("input_path must end with .aseprite");
+  }
+  return { inputPath: resolvedInputPath, fromColor, toColor, layerName };
 }
 
 export function validateInspectSpriteInput(input) {
@@ -520,6 +548,42 @@ export async function fillRegion(input) {
   return drawPrimitive(input, "fill", validateFillRegionInput);
 }
 
+export async function replaceColor(input) {
+  const { inputPath, fromColor, toColor, layerName } = validateReplaceColorInput(input);
+  await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
+    throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
+  });
+  await access(REPLACE_COLOR_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${REPLACE_COLOR_SCRIPT}`);
+  });
+  await assertExistingWritableSprite(inputPath);
+  let result;
+  try {
+    result = await executeFile(ASEPRITE_EXECUTABLE, [
+      "--batch",
+      "--script-param", `input_path=${inputPath}`,
+      "--script-param", `from_color=${fromColor}`,
+      "--script-param", `to_color=${toColor}`,
+      "--script-param", `layer_name=${layerName ?? ""}`,
+      "--script", REPLACE_COLOR_SCRIPT,
+    ], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  await assertExistingWritableSprite(inputPath);
+  await verifyAsepriteReadable(inputPath);
+  const line = result.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(REPLACE_COLOR_RESULT_PREFIX));
+  const pixelCount = Number(line?.slice(REPLACE_COLOR_RESULT_PREFIX.length));
+  if (!Number.isSafeInteger(pixelCount) || pixelCount < 0) {
+    throw new Error(`Aseprite color replacement did not return a valid pixel count.\nstdout:\n${result.stdout.trim() || "(no stdout)"}`);
+  }
+  return { inputPath, pixelCount, layerName: layerName ?? null };
+}
+
 async function manageLayer(input, operation, validateInput) {
   const { inputPath, layerName, newName, visible } = validateInput(input);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
@@ -581,6 +645,7 @@ function parseInspectResult(stdout) {
       composite_grid: result.composite_grid ?? null,
       composite_grid_legend: Array.isArray(result.composite_grid_legend) ? {} : (result.composite_grid_legend ?? {}),
       composite_grid_omitted: result.composite_grid_omitted ?? true,
+      colors: result.colors ?? [],
     };
   } catch (error) {
     throw new Error(`Aseprite inspection returned invalid JSON: ${error.message}`);
@@ -803,6 +868,25 @@ export async function startServer() {
       },
     );
   }
+
+  server.registerTool(
+    "replace_color",
+    {
+      title: "Replace Aseprite Color",
+      description: "Replaces one exact visible RGB(A) color across frame-zero image layers, optionally scoped to one named layer. Does not run arbitrary Lua.",
+      inputSchema: REPLACE_COLOR_INPUT_SCHEMA,
+      outputSchema: REPLACE_COLOR_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await replaceColor(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, pixel_count: result.pixelCount, layer_name: result.layerName };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
 
   server.registerTool(
     "inspect_sprite",
