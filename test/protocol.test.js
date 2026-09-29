@@ -42,6 +42,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "draw_pixels",
       "draw_rectangle",
       "erase_pixels",
+      "export_png",
       "fill_region",
       "inspect_sprite",
       "rename_layer",
@@ -74,6 +75,10 @@ test("advertises strict schemas and structured outputs for every public tool", a
   }
   assert.equal(tools.find(({ name }) => name === "draw_rectangle").inputSchema.properties.color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
   assert.equal(tools.find(({ name }) => name === "erase_pixels").inputSchema.properties.pixels.items.additionalProperties, false);
+
+  const exportPng = tools.find(({ name }) => name === "export_png");
+  assertStrictSuccessSchema(exportPng.outputSchema, ["input_path", "output_path", "bytes"]);
+  assert.equal(exportPng.outputSchema.properties.bytes.type, "integer");
 
   const createLayer = tools.find(({ name }) => name === "create_layer");
   assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name"]);

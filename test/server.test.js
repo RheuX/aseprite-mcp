@@ -14,6 +14,7 @@ const {
   validateDrawPixelsInput,
   validateDrawRectangleInput,
   validateErasePixelsInput,
+  validateExportPngInput,
   validateFillRegionInput,
   validateRenameLayerInput,
   validateSetLayerVisibilityInput,
@@ -51,6 +52,31 @@ test("rejects output paths without the .aseprite extension", () => {
   assert.throws(
     () => validateCreateSpriteInput({ width: 16, height: 16, output_path: "/tmp/a.png" }),
     /output_path must end with .aseprite/,
+  );
+});
+
+test("validates an absolute .aseprite input and new .png output for export", () => {
+  assert.deepEqual(
+    validateExportPngInput({
+      input_path: testSpritePath,
+      output_path: "/tmp/aseprite-mcp-test.png",
+    }),
+    { inputPath: testSpritePath, outputPath: "/tmp/aseprite-mcp-test.png" },
+  );
+});
+
+test("rejects unsafe PNG export paths", () => {
+  assert.throws(
+    () => validateExportPngInput({ input_path: "sprite.aseprite", output_path: "/tmp/export.png" }),
+    /input_path must be an absolute path/,
+  );
+  assert.throws(
+    () => validateExportPngInput({ input_path: testSpritePath, output_path: "export.png" }),
+    /output_path must be an absolute path/,
+  );
+  assert.throws(
+    () => validateExportPngInput({ input_path: testSpritePath, output_path: "/tmp/export.jpg" }),
+    /output_path must end with .png/,
   );
 });
 

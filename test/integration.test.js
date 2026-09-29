@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { rm, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import * as server from "../server.js";
 
 const testSpritePath = join(tmpdir(), "aseprite-mcp-integration-test.aseprite");
+const testPngPath = join(tmpdir(), "aseprite-mcp-integration-test.png");
 const runIntegrationTests = Boolean(process.env.ASEPRITE_PATH);
 const executeFile = promisify(execFile);
 const testDirectory = dirname(fileURLToPath(import.meta.url));
@@ -80,8 +81,29 @@ if (runIntegrationTests) {
 
   after(async () => {
     await rm(testSpritePath, { force: true });
+    await rm(testPngPath, { force: true });
   });
 }
+
+test("exports a non-empty PNG without changing or overwriting the source sprite", { skip: !runIntegrationTests }, async () => {
+  const sourceBefore = await readFile(testSpritePath);
+  const result = await server.exportPng({ input_path: testSpritePath, output_path: testPngPath });
+  const output = await stat(testPngPath);
+
+  assert.equal(result.inputPath, testSpritePath);
+  assert.equal(result.outputPath, testPngPath);
+  assert.equal(result.bytes, output.size);
+  assert.ok(output.size > 0);
+  assert.deepEqual(
+    (await readFile(testPngPath)).subarray(0, 8),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  );
+  assert.deepEqual(await readFile(testSpritePath), sourceBefore);
+  await assert.rejects(
+    () => server.exportPng({ input_path: testSpritePath, output_path: testPngPath }),
+    /output_path already exists/,
+  );
+});
 
 test("creates, draws, and inspects a sprite without changing it during inspection", { skip: !runIntegrationTests }, async () => {
   const before = await stat(testSpritePath);

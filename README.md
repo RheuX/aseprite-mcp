@@ -21,6 +21,7 @@ This prototype currently provides:
 - `rename_layer` — rename one exactly matched layer.
 - `delete_layer` — delete one exactly matched layer.
 - `set_layer_visibility` — show or hide one exactly matched layer.
+- `export_png` — export an existing sprite to a new PNG file.
 
 ## Requirements
 
@@ -97,7 +98,7 @@ available to every local Claude Code project.
 
 ## Verify a client connection
 
-In either client, confirm all eleven tools are available, then run this chain
+In either client, confirm all twelve tools are available, then run this chain
 with an absolute, writable temporary path:
 
 1. `create_sprite` with `width: 16`, `height: 16`, and
@@ -106,6 +107,14 @@ with an absolute, writable temporary path:
    `pixels: [{"x": 7, "y": 3, "color": "#FF2A2A"}]`.
 3. `inspect_sprite` with that path; verify the returned JSON includes the
    dimensions and the red pixel.
+4. `export_png` with `input_path: "/tmp/aseprite-mcp-example.aseprite"` and
+   `output_path: "/tmp/aseprite-mcp-example.png"`.
+
+`export_png` reads only an existing regular `.aseprite` file and writes a new
+PNG using Aseprite batch mode. Both paths must be absolute. The output path
+must end in `.png`, its parent directory must be writable, and it must not
+already exist: the tool deliberately refuses to overwrite files. Its result
+includes the exported path and byte size.
 
 To organize generated artwork without flattening it onto a single layer, use
 absolute sprite paths with the layer tools. Names are exact and must be unique;
@@ -158,7 +167,7 @@ Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect
 
 | Check | Codex | Claude Code |
 | --- | --- | --- |
-| Connect and discover all eleven tools | Manual verification required | Manual verification required |
+| Connect and discover all twelve tools | Manual verification required | Manual verification required |
 | Invoke each tool | Manual verification required | Manual verification required |
 | Chain `create_sprite → draw_pixels → inspect_sprite` | Manual verification required | Manual verification required |
 
@@ -196,7 +205,7 @@ remains portable even when a local `.env` has an unavailable Aseprite binary.
 
 ## Limitations
 
-This is an early prototype. It supports only the seven tools above, accepts
+This is an early prototype. It supports only the tools above, accepts
 only absolute `.aseprite` paths, does not execute caller-provided Lua, and does
 not control an already-open Aseprite GUI session. Inspection is limited to
 frame zero, visible image layers, and at most 4,096 non-transparent pixels.
