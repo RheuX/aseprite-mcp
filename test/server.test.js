@@ -313,3 +313,22 @@ test("rejects malformed, incomplete, and unknown layer operation inputs", () => 
     /layer_name must be a non-empty printable string up to 128 characters/,
   );
 });
+
+test("uses identical layer-name validation for drawing and layer operations", () => {
+  const validators = [
+    ["draw_pixels", (layerName) => validateDrawPixelsInput({ input_path: testSpritePath, pixels: [{ x: 0, y: 0, color: "#000000" }], layer_name: layerName })],
+    ["create_layer", (layerName) => validateCreateLayerInput({ input_path: testSpritePath, layer_name: layerName })],
+    ["rename_layer layer_name", (layerName) => validateRenameLayerInput({ input_path: testSpritePath, layer_name: layerName, new_name: "Renamed" })],
+    ["rename_layer new_name", (layerName) => validateRenameLayerInput({ input_path: testSpritePath, layer_name: "Existing", new_name: layerName })],
+    ["delete_layer", (layerName) => validateDeleteLayerInput({ input_path: testSpritePath, layer_name: layerName })],
+    ["set_layer_visibility", (layerName) => validateSetLayerVisibilityInput({ input_path: testSpritePath, layer_name: layerName, visible: true })],
+  ];
+  const error = /layer_name must be a non-empty printable string up to 128 characters/;
+
+  for (const [, validate] of validators) {
+    assert.doesNotThrow(() => validate("Artwork 1"));
+    for (const invalidName of ["", "A".repeat(129), "Base\u0001", "Base\u0085"]) {
+      assert.throws(() => validate(invalidName), error);
+    }
+  }
+});
