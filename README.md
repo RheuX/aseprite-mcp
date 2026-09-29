@@ -138,6 +138,8 @@ pixels and rejects coordinates outside the sprite. `layer_name` is optional:
 when omitted, the tool uses the first image layer in the sprite's layer-tree
 order; when supplied,
 it targets that image layer or creates it when it does not yet exist.
+`erase_pixels` rejects background-layer targets because background layers
+cannot represent transparent pixels.
 
 ```json
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}

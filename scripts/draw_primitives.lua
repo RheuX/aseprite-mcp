@@ -46,6 +46,10 @@ else
   if not layer then layer = sprite:newLayer() end
 end
 
+if operation == "erase" and layer.isBackground then
+  error("cannot erase pixels from a background layer")
+end
+
 local function blank_image(width, height)
   local spec = ImageSpec(sprite.spec)
   spec.width = width

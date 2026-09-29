@@ -263,3 +263,18 @@ test("inspects opaque indexed background pixels at the transparent palette index
     await rm(indexedPath, { force: true });
   }
 });
+
+test("rejects erasing a background layer without modifying it", { skip: !runIntegrationTests }, async () => {
+  const backgroundPath = join(tmpdir(), "aseprite-mcp-erase-background.aseprite");
+  try {
+    await createIndexedBackground(backgroundPath);
+    const before = await server.inspectSprite({ input_path: backgroundPath });
+    await assert.rejects(
+      () => server.erasePixels({ input_path: backgroundPath, pixels: [{ x: 0, y: 0 }], layer_name: "Background" }),
+      /cannot erase pixels from a background layer/,
+    );
+    assert.deepEqual(await server.inspectSprite({ input_path: backgroundPath }), before);
+  } finally {
+    await rm(backgroundPath, { force: true });
+  }
+});
