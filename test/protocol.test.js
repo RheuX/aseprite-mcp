@@ -68,6 +68,22 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.equal(drawPixels.inputSchema.properties.layer_name.minLength, 1);
   assert.equal(drawPixels.inputSchema.properties.layer_name.maxLength, 128);
 
+  const layerNameSchemas = [
+    drawPixels,
+    tools.find(({ name }) => name === "create_layer"),
+    tools.find(({ name }) => name === "rename_layer"),
+    tools.find(({ name }) => name === "delete_layer"),
+    tools.find(({ name }) => name === "set_layer_visibility"),
+  ].map((tool) => tool.inputSchema.properties.layer_name);
+  for (const schema of layerNameSchemas) {
+    assert.equal(schema.maxLength, 128);
+    assert.equal(schema.pattern, "^[^\\u0000-\\u001f\\u007f-\\u009f]+$");
+  }
+  assert.deepEqual(
+    tools.find(({ name }) => name === "rename_layer").inputSchema.properties.new_name,
+    tools.find(({ name }) => name === "create_layer").inputSchema.properties.layer_name,
+  );
+
   for (const toolName of ["draw_rectangle", "draw_line", "erase_pixels", "fill_region"]) {
     const tool = tools.find(({ name }) => name === toolName);
     assertStrictSuccessSchema(tool.outputSchema, ["input_path", "pixel_count", "layer_name"]);
