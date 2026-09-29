@@ -1,6 +1,8 @@
 -- Fixed read-only script called by the MCP bridge. It accepts only path and limit parameters.
 local input_path = app.params.input_path
 local max_pixels = tonumber(app.params.max_pixels)
+local max_composite_grid_dimension = 64
+local grid_symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&*+-/:;<=>?@^_~"
 
 if not input_path or input_path == "" then error("input_path is required") end
 if not max_pixels or max_pixels < 1 then error("max_pixels must be a positive number") end
@@ -34,6 +36,54 @@ local function pixel_color(sprite, image, pixel)
     return sprite.palettes[1]:getColor(pixel)
   end
   return Color(pixel)
+end
+
+local function color_string(color)
+  return string.format("#%02X%02X%02X%02X", color.red, color.green, color.blue, color.alpha)
+end
+
+local function grid_symbol(index)
+  if index <= #grid_symbols then return string.sub(grid_symbols, index, index) end
+  return utf8.char(0xE000 + index - #grid_symbols - 1)
+end
+
+local function composite_grid(sprite)
+  if sprite.width > max_composite_grid_dimension or sprite.height > max_composite_grid_dimension then
+    return nil, {}, true
+  end
+
+  local image = Image(sprite)
+  local rows = {}
+  local symbols_by_color = {}
+  local legend = {}
+  local next_symbol_index = 1
+
+  for y = 0, sprite.height - 1 do
+    local row = {}
+    for x = 0, sprite.width - 1 do
+      local pixel = image:getPixel(x, y)
+      local is_visible = image.colorMode == ColorMode.INDEXED
+        and pixel ~= image.spec.transparentColor
+        or Color(pixel).alpha > 0
+      if is_visible then
+        local color = pixel_color(sprite, image, pixel)
+        local color_key = color_string(color)
+        local symbol = symbols_by_color[color_key]
+        if not symbol then
+          symbol = grid_symbol(next_symbol_index)
+          next_symbol_index = next_symbol_index + 1
+          symbols_by_color[color_key] = symbol
+          legend[symbol] = color_key
+        end
+        table.insert(row, symbol)
+      else
+        table.insert(row, ".")
+      end
+    end
+    rows[y + 1] = table.concat(row)
+  end
+
+  return rows, legend, false
 end
 
 local function visit_layers(layers, ancestor_visible, visitor)
@@ -83,6 +133,8 @@ visit_layers(sprite.layers, true, function(layer, is_visible)
   end
 end)
 
+local grid, grid_legend, grid_omitted = composite_grid(sprite)
+
 local result = {
   width = sprite.width,
   height = sprite.height,
@@ -94,6 +146,9 @@ local result = {
   pixelLimit = max_pixels,
   pixelsTruncated = pixels_truncated,
   pixelRepresentation = "layer-specific-frame",
+  composite_grid = grid,
+  composite_grid_legend = grid_legend,
+  composite_grid_omitted = grid_omitted,
 }
 
 sprite:close()

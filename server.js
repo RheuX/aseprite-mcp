@@ -161,6 +161,9 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   pixelLimit: z.number().int().positive(),
   pixelsTruncated: z.boolean(),
   pixelRepresentation: z.literal("layer-specific-frame"),
+  composite_grid: z.array(z.string()).nullable(),
+  composite_grid_legend: z.record(z.string(), z.string().regex(HEX_COLOR)),
+  composite_grid_omitted: z.boolean(),
 });
 const CREATE_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
@@ -572,7 +575,13 @@ function parseInspectResult(stdout) {
     throw new Error(`Aseprite inspection did not return structured JSON.\nstdout:\n${stdout.trim() || "(no stdout)"}`);
   }
   try {
-    return JSON.parse(line.slice(INSPECT_RESULT_PREFIX.length));
+    const result = JSON.parse(line.slice(INSPECT_RESULT_PREFIX.length));
+    return {
+      ...result,
+      composite_grid: result.composite_grid ?? null,
+      composite_grid_legend: Array.isArray(result.composite_grid_legend) ? {} : (result.composite_grid_legend ?? {}),
+      composite_grid_omitted: result.composite_grid_omitted ?? true,
+    };
   } catch (error) {
     throw new Error(`Aseprite inspection returned invalid JSON: ${error.message}`);
   }

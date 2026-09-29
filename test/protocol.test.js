@@ -80,6 +80,11 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assertStrictSuccessSchema(exportPng.outputSchema, ["input_path", "output_path", "bytes"]);
   assert.equal(exportPng.outputSchema.properties.bytes.type, "integer");
 
+  const inspectSprite = tools.find(({ name }) => name === "inspect_sprite");
+  assert.ok(inspectSprite.outputSchema.properties.composite_grid);
+  assert.ok(inspectSprite.outputSchema.properties.composite_grid_legend);
+  assert.ok(inspectSprite.outputSchema.properties.composite_grid_omitted);
+
   const createLayer = tools.find(({ name }) => name === "create_layer");
   assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name"]);
 

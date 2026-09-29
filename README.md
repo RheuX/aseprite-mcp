@@ -150,6 +150,32 @@ it targets that image layer or creates it when it does not yet exist.
 `erase_pixels` rejects background-layer targets because background layers
 cannot represent transparent pixels.
 
+### Read a composited sprite grid
+
+`inspect_sprite` still returns the existing per-layer pixel list, and now also
+returns a compact `composite_grid` for frame zero when both dimensions are at
+most 64 pixels. Each grid row runs left to right; `.` means transparent, while
+each other one-character symbol is a visible composite color named in
+`composite_grid_legend`. Symbols are assigned in stable top-to-bottom,
+left-to-right first-use order for each inspection result.
+
+For example, an agent can spot a broken silhouette without reconstructing it
+from coordinate lists:
+
+```json
+{
+  "composite_grid": [".AA.", "A..A", ".AA."],
+  "composite_grid_legend": { "A": "#D6245AFF" },
+  "composite_grid_omitted": false
+}
+```
+
+The `.` cells at the middle row show the gap immediately. The legend lets the
+agent distinguish colors even when a grid contains multiple symbols. For
+sprites larger than 64×64, `composite_grid` is `null`,
+`composite_grid_legend` is empty, and `composite_grid_omitted` is `true`; all
+existing inspection metadata and per-layer pixel data remain available.
+
 ```json
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}
 ```
