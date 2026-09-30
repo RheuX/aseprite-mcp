@@ -9,6 +9,12 @@ if not max_pixels or max_pixels < 1 then error("max_pixels must be a positive nu
 
 local sprite = app.open(input_path)
 if not sprite then error("could not open input_path") end
+local frame_index = tonumber(app.params.frame_index)
+if not frame_index or frame_index < 0 or frame_index % 1 ~= 0 then error("frame_index must be a non-negative integer") end
+if frame_index >= #sprite.frames then
+  error("frame_index out of range: " .. frame_index .. " (sprite has " .. #sprite.frames .. " frames)")
+end
+local frame_number = frame_index + 1
 
 local function color_mode_name(color_mode)
   if color_mode == ColorMode.RGB then return "RGB" end
@@ -47,12 +53,19 @@ local function grid_symbol(index)
   return utf8.char(0xE000 + index - #grid_symbols - 1)
 end
 
+local function composite_image(sprite)
+  local image = Image(sprite.spec)
+  image:clear()
+  image:drawSprite(sprite, frame_number)
+  return image
+end
+
 local function composite_grid(sprite)
   if sprite.width > max_composite_grid_dimension or sprite.height > max_composite_grid_dimension then
     return nil, {}, true
   end
 
-  local image = Image(sprite)
+  local image = composite_image(sprite)
   local rows = {}
   local symbols_by_color = {}
   local legend = {}
@@ -87,7 +100,7 @@ local function composite_grid(sprite)
 end
 
 local function color_summary(sprite)
-  local image = Image(sprite)
+  local image = composite_image(sprite)
   local counts = {}
   local colors = {}
   for y = 0, sprite.height - 1 do
@@ -131,7 +144,7 @@ local pixels = {}
 local pixels_truncated = false
 visit_layers(sprite.layers, true, function(layer, is_visible)
   if layer.isImage and is_visible and not pixels_truncated then
-    local cel = layer:cel(1)
+    local cel = layer:cel(frame_number)
     if cel then
       local image = cel.image
       for y = 0, image.height - 1 do
@@ -164,7 +177,7 @@ local result = {
   height = sprite.height,
   colorMode = color_mode_name(sprite.colorMode),
   frameCount = #sprite.frames,
-  inspectedFrame = 0,
+  inspectedFrame = frame_index,
   layers = layers,
   pixels = pixels,
   pixelLimit = max_pixels,

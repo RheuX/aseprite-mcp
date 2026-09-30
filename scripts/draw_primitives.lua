@@ -11,6 +11,12 @@ if not params_json or params_json == "" then error("params_json is required") en
 local params = json.decode(params_json)
 local sprite = app.open(input_path)
 if not sprite then error("could not open input_path") end
+local frame_index = tonumber(app.params.frame_index)
+if not frame_index or frame_index < 0 or frame_index % 1 ~= 0 then error("frame_index must be a non-negative integer") end
+if frame_index >= #sprite.frames then
+  error("frame_index out of range: " .. frame_index .. " (sprite has " .. #sprite.frames .. " frames)")
+end
+local frame_number = frame_index + 1
 
 local function visit_layers(layers, visitor)
   for _, candidate in ipairs(layers) do
@@ -60,8 +66,8 @@ local function blank_image(width, height)
   return image
 end
 
-local cel = layer:cel(1)
-if not cel then cel = sprite:newCel(layer, 1, blank_image(sprite.width, sprite.height)) end
+local cel = layer:cel(frame_number)
+if not cel then cel = sprite:newCel(layer, frame_number, blank_image(sprite.width, sprite.height)) end
 local source_image = cel.image
 
 local image_origin_x = math.min(0, cel.position.x)

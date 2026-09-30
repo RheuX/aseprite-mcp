@@ -530,3 +530,160 @@ test("rejects erasing a background layer without modifying it", { skip: !runInte
     await rm(backgroundPath, { force: true });
   }
 });
+
+async function withFreshSprite(name, run) {
+  const spritePath = join(tmpdir(), `aseprite-mcp-${name}.aseprite`);
+  try {
+    await rm(spritePath, { force: true });
+    await server.createSprite({ width: 8, height: 8, output_path: spritePath });
+    await run(spritePath);
+  } finally {
+    await rm(spritePath, { force: true });
+  }
+}
+
+function pixelKeys(inspected, layer) {
+  return inspected.pixels
+    .filter((pixel) => layer === undefined || pixel.layer === layer)
+    .map(({ layer: pixelLayer, x, y, color }) => `${pixelLayer}@${x},${y}=${color}`)
+    .sort();
+}
+
+test("appends an empty frame without changing frame zero", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-empty", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, pixels: [{ x: 1, y: 1, color: "#FF0000" }] });
+    const frameZeroBefore = await server.inspectSprite({ input_path: spritePath });
+
+    assert.deepEqual(await server.createFrame({ input_path: spritePath }), { inputPath: spritePath, frameIndex: 1, frameCount: 2 });
+
+    const frameZero = await server.inspectSprite({ input_path: spritePath });
+    const frameOne = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    assert.equal(frameZero.frameCount, 2);
+    assert.equal(frameOne.inspectedFrame, 1);
+    assert.deepEqual(frameOne.pixels, []);
+    assert.deepEqual(frameOne.colors, []);
+    assert.deepEqual(pixelKeys(frameZero), pixelKeys(frameZeroBefore));
+    assert.deepEqual(frameZero.composite_grid, frameZeroBefore.composite_grid);
+  });
+});
+
+test("duplicates a frame into independent cels", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-duplicate", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, layer_name: "Base", pixels: [{ x: 2, y: 2, color: "#00FF00" }] });
+    await server.drawPixels({ input_path: spritePath, layer_name: "Detail", pixels: [{ x: 3, y: 3, color: "#0000FF" }] });
+
+    assert.deepEqual(await server.createFrame({ input_path: spritePath, source_frame: 0 }), { inputPath: spritePath, frameIndex: 1, frameCount: 2 });
+    const frameZero = await server.inspectSprite({ input_path: spritePath });
+    const duplicate = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    assert.deepEqual(pixelKeys(duplicate), pixelKeys(frameZero));
+    assert.deepEqual(duplicate.composite_grid, frameZero.composite_grid);
+
+    await server.drawPixels({ input_path: spritePath, layer_name: "Base", frame_index: 1, pixels: [{ x: 2, y: 2, color: "#FFFF00" }] });
+    assert.deepEqual(pixelKeys(await server.inspectSprite({ input_path: spritePath })), pixelKeys(frameZero));
+    assert.ok((await server.inspectSprite({ input_path: spritePath, frame_index: 1 })).pixels
+      .some((pixel) => pixel.layer === "Base" && pixel.x === 2 && pixel.y === 2 && pixel.color === "#FFFF00FF"));
+  });
+});
+
+test("keeps every drawing primitive isolated to its target frame", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-isolation", async (spritePath) => {
+    await server.drawRectangle({ input_path: spritePath, x: 0, y: 0, width: 2, height: 2, color: "#FF0000" });
+    await server.createFrame({ input_path: spritePath, source_frame: 0 });
+    const frameZero = await server.inspectSprite({ input_path: spritePath });
+
+    await server.drawRectangle({ input_path: spritePath, frame_index: 1, x: 4, y: 0, width: 2, height: 1, color: "#00FF00" });
+    await server.drawLine({ input_path: spritePath, frame_index: 1, x1: 0, y1: 5, x2: 3, y2: 5, color: "#0000FF" });
+    await server.erasePixels({ input_path: spritePath, frame_index: 1, pixels: [{ x: 0, y: 0 }] });
+    await server.fillRegion({ input_path: spritePath, frame_index: 1, x: 1, y: 1, color: "#FFFFFF" });
+    await server.drawPixels({ input_path: spritePath, frame_index: 1, pixels: [{ x: 3, y: 3, color: "#123456" }] });
+
+    assert.deepEqual(pixelKeys(await server.inspectSprite({ input_path: spritePath })), pixelKeys(frameZero));
+    const frameOne = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    assert.deepEqual(frameOne.composite_grid, [
+      ".A..BB..",
+      "AA......",
+      "........",
+      "...C....",
+      "........",
+      "DDDD....",
+      "........",
+      "........",
+    ]);
+    assert.deepEqual(frameOne.composite_grid_legend, { A: "#FFFFFFFF", B: "#00FF00FF", C: "#123456FF", D: "#0000FFFF" });
+  });
+});
+
+test("draws into a named layer on a nonzero frame", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-layer", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, layer_name: "Shading", pixels: [{ x: 0, y: 0, color: "#333333" }] });
+    await server.createFrame({ input_path: spritePath });
+    const result = await server.drawRectangle({ input_path: spritePath, layer_name: "Shading", frame_index: 1, x: 6, y: 6, width: 1, height: 1, color: "#999999" });
+    assert.equal(result.layerName, "Shading");
+
+    const frameOne = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    assert.deepEqual(pixelKeys(frameOne), ["Shading@6,6=#999999FF"]);
+    assert.equal(frameOne.layers.filter((layer) => layer.name === "Shading").length, 1);
+    assert.deepEqual(pixelKeys(await server.inspectSprite({ input_path: spritePath })), ["Shading@0,0=#333333FF"]);
+  });
+});
+
+test("keeps indexed transparency when duplicating and drawing on a nonzero frame", { skip: !runIntegrationTests }, async () => {
+  const indexedPath = join(tmpdir(), "aseprite-mcp-indexed-frames.aseprite");
+  try {
+    await createIndexedSprite(indexedPath);
+    await server.createFrame({ input_path: indexedPath, source_frame: 0 });
+    await server.drawRectangle({ input_path: indexedPath, frame_index: 1, x: 0, y: 0, width: 1, height: 1, color: "#FF0000", layer_name: "Indexed Sparse" });
+    await server.createFrame({ input_path: indexedPath });
+    await server.drawPixels({ input_path: indexedPath, frame_index: 2, layer_name: "Indexed Sparse", pixels: [{ x: 9, y: 9, color: "#FF0000" }] });
+
+    const frameZero = (await server.inspectSprite({ input_path: indexedPath })).pixels.filter((pixel) => pixel.layer === "Indexed Sparse");
+    const frameOne = (await server.inspectSprite({ input_path: indexedPath, frame_index: 1 })).pixels.filter((pixel) => pixel.layer === "Indexed Sparse");
+    const frameTwo = await server.inspectSprite({ input_path: indexedPath, frame_index: 2 });
+    assert.deepEqual(frameZero.map(({ x, y }) => `${x},${y}`), ["5,5"]);
+    assert.deepEqual(frameOne.map(({ x, y }) => `${x},${y}`).sort(), ["0,0", "5,5"]);
+    assert.deepEqual(frameTwo.pixels.filter((pixel) => pixel.layer === "Indexed Sparse").map(({ x, y }) => `${x},${y}`), ["9,9"]);
+    assert.equal(frameTwo.colors.length, 1);
+  } finally {
+    await rm(indexedPath, { force: true });
+  }
+});
+
+test("rejects out-of-range frames without saving the sprite", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-invalid", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, pixels: [{ x: 1, y: 1, color: "#FF0000" }] });
+    const before = await readFile(spritePath);
+    const beforeStat = await stat(spritePath);
+    const outOfRange = /frame_index out of range: 1 \(sprite has 1 frames\)/;
+
+    for (const run of [
+      () => server.drawPixels({ input_path: spritePath, frame_index: 1, layer_name: "New Layer", pixels: [{ x: 0, y: 0, color: "#00FF00" }] }),
+      () => server.drawRectangle({ input_path: spritePath, frame_index: 1, x: 0, y: 0, width: 1, height: 1, color: "#00FF00" }),
+      () => server.drawLine({ input_path: spritePath, frame_index: 1, x1: 0, y1: 0, x2: 1, y2: 1, color: "#00FF00" }),
+      () => server.erasePixels({ input_path: spritePath, frame_index: 1, pixels: [{ x: 1, y: 1 }] }),
+      () => server.fillRegion({ input_path: spritePath, frame_index: 1, x: 0, y: 0, color: "#00FF00" }),
+      () => server.inspectSprite({ input_path: spritePath, frame_index: 1 }),
+    ]) {
+      await assert.rejects(run, outOfRange);
+    }
+    await assert.rejects(() => server.createFrame({ input_path: spritePath, source_frame: 1 }), /source_frame out of range: 1 \(sprite has 1 frames\)/);
+    await assert.rejects(() => server.drawPixels({ input_path: spritePath, frame_index: -1, pixels: [{ x: 0, y: 0, color: "#00FF00" }] }), /frame_index must be a non-negative integer/);
+
+    assert.deepEqual(await readFile(spritePath), before);
+    assert.equal((await stat(spritePath)).mtimeMs, beforeStat.mtimeMs);
+  });
+});
+
+test("exports only frame zero from a multi-frame sprite", { skip: !runIntegrationTests }, async () => {
+  const pngPath = join(tmpdir(), "aseprite-mcp-frame-export.png");
+  await withFreshSprite("frame-export", async (spritePath) => {
+    try {
+      await rm(pngPath, { force: true });
+      await server.drawPixels({ input_path: spritePath, pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+      await server.createFrame({ input_path: spritePath, source_frame: 0 });
+      const result = await server.exportPng({ input_path: spritePath, output_path: pngPath });
+      assert.ok(result.bytes > 0);
+    } finally {
+      await rm(pngPath, { force: true });
+    }
+  });
+});

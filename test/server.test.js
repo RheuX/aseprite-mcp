@@ -8,6 +8,7 @@ import * as server from "../server.js";
 
 const {
   validateCreateLayerInput,
+  validateCreateFrameInput,
   validateCreateSpriteInput,
   validateDeleteLayerInput,
   validateDrawLineInput,
@@ -177,19 +178,19 @@ test("validates compact drawing primitive inputs", () => {
       color: "#FF000080",
       layer_name: "Artwork",
     }),
-    { inputPath: testSpritePath, x: 1, y: 2, width: 3, height: 4, color: "#FF000080", layerName: "Artwork" },
+    { inputPath: testSpritePath, x: 1, y: 2, width: 3, height: 4, color: "#FF000080", layerName: "Artwork", frameIndex: 0 },
   );
   assert.deepEqual(
     validateDrawLineInput({ input_path: testSpritePath, x1: 1, y1: 2, x2: 4, y2: 5, color: "#00FF00" }),
-    { inputPath: testSpritePath, x1: 1, y1: 2, x2: 4, y2: 5, color: "#00FF00", layerName: undefined },
+    { inputPath: testSpritePath, x1: 1, y1: 2, x2: 4, y2: 5, color: "#00FF00", layerName: undefined, frameIndex: 0 },
   );
   assert.deepEqual(
     validateErasePixelsInput({ input_path: testSpritePath, pixels: [{ x: 1, y: 2 }], layer_name: "Artwork" }),
-    { inputPath: testSpritePath, pixels: [{ x: 1, y: 2 }], layerName: "Artwork" },
+    { inputPath: testSpritePath, pixels: [{ x: 1, y: 2 }], layerName: "Artwork", frameIndex: 0 },
   );
   assert.deepEqual(
     validateFillRegionInput({ input_path: testSpritePath, x: 1, y: 2, color: "#0000FF" }),
-    { inputPath: testSpritePath, x: 1, y: 2, color: "#0000FF", layerName: undefined },
+    { inputPath: testSpritePath, x: 1, y: 2, color: "#0000FF", layerName: undefined, frameIndex: 0 },
   );
 });
 
@@ -227,6 +228,7 @@ test("validates an absolute .aseprite path for read-only inspection", () => {
 
   assert.deepEqual(result, {
     inputPath: testSpritePath,
+    frameIndex: 0,
   });
 });
 
@@ -331,4 +333,48 @@ test("uses identical layer-name validation for drawing and layer operations", ()
       assert.throws(() => validate(invalidName), error);
     }
   }
+});
+
+test("accepts an explicit frame_index for every frame-aware tool", () => {
+  const pixels = [{ x: 1, y: 2, color: "#FF0000" }];
+  assert.equal(validateDrawPixelsInput({ input_path: testSpritePath, pixels, frame_index: 1 }).frameIndex, 1);
+  assert.equal(validateDrawPixelsInput({ input_path: testSpritePath, pixels }).frameIndex, 0);
+  assert.deepEqual(
+    validateFillRegionInput({ input_path: testSpritePath, x: 1, y: 2, color: "#0000FF", frame_index: 3 }),
+    { inputPath: testSpritePath, x: 1, y: 2, color: "#0000FF", layerName: undefined, frameIndex: 3 },
+  );
+  assert.equal(server.validateInspectSpriteInput({ input_path: testSpritePath, frame_index: 2 }).frameIndex, 2);
+});
+
+test("rejects negative, fractional, and non-numeric frame indices", () => {
+  const validators = [
+    [validateDrawPixelsInput, { pixels: [{ x: 1, y: 2, color: "#FF0000" }] }],
+    [validateDrawRectangleInput, { x: 0, y: 0, width: 1, height: 1, color: "#FF0000" }],
+    [validateDrawLineInput, { x1: 0, y1: 0, x2: 1, y2: 1, color: "#FF0000" }],
+    [validateErasePixelsInput, { pixels: [{ x: 1, y: 2 }] }],
+    [validateFillRegionInput, { x: 1, y: 2, color: "#FF0000" }],
+    [server.validateInspectSpriteInput, {}],
+  ];
+  for (const [validate, fields] of validators) {
+    for (const frameIndex of [-1, 1.5, "1", null]) {
+      assert.throws(
+        () => validate({ input_path: testSpritePath, ...fields, frame_index: frameIndex }),
+        /frame_index must be a non-negative integer/,
+      );
+    }
+  }
+});
+
+test("validates create_frame input", () => {
+  assert.deepEqual(validateCreateFrameInput({ input_path: testSpritePath }), { inputPath: testSpritePath, sourceFrame: undefined });
+  assert.deepEqual(validateCreateFrameInput({ input_path: testSpritePath, source_frame: 0 }), { inputPath: testSpritePath, sourceFrame: 0 });
+  for (const sourceFrame of [-1, 0.5, "0"]) {
+    assert.throws(
+      () => validateCreateFrameInput({ input_path: testSpritePath, source_frame: sourceFrame }),
+      /source_frame must be a non-negative integer/,
+    );
+  }
+  assert.throws(() => validateCreateFrameInput({ input_path: "sprite.aseprite" }), /input_path must be an absolute path/);
+  assert.throws(() => validateCreateFrameInput({ input_path: "/tmp/sprite.png" }), /input_path must end with .aseprite/);
+  assert.throws(() => validateCreateFrameInput({ input_path: testSpritePath, frame_index: 1 }));
 });
