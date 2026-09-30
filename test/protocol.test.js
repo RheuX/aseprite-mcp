@@ -113,6 +113,8 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_legend);
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_omitted);
   assert.ok(inspectSprite.outputSchema.properties.colors);
+  assert.ok(inspectSprite.outputSchema.properties.frames);
+  assert.ok(inspectSprite.outputSchema.properties.layers.items.properties.hasCel);
 
   const replaceColor = tools.find(({ name }) => name === "replace_color");
   assertStrictSuccessSchema(replaceColor.outputSchema, ["input_path", "pixel_count", "layer_name"]);

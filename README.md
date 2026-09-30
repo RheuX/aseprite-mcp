@@ -177,10 +177,19 @@ Animation tags, playback timing, and GIF or sprite-sheet export are not yet
 supported. Run the composite audit below on every frame you edit by passing its
 `frame_index` to `inspect_sprite`.
 
+`inspect_sprite` reports `frameCount`, the `inspectedFrame`, and a `frames`
+list with every frame's `durationMs`. Each entry in `layers` includes `hasCel`,
+which says whether that layer has a cel on the inspected frame. Only the
+inspected frame's pixels and composite are returned.
+
+```json
+"frames": [{"index":0,"durationMs":100},{"index":1,"durationMs":250}]
+```
+
 ### Inspect and revise a sprite palette
 
-`inspect_sprite` also returns `colors`: the visible composited frame-zero
-colors in stable top-to-bottom, left-to-right first-use order, with their
+`inspect_sprite` also returns `colors`: the visible composited colors of
+the inspected frame (frame zero by default) in stable top-to-bottom, left-to-right first-use order, with their
 visible pixel counts. It is read-only and does not modify the sprite.
 
 ```json
@@ -207,7 +216,7 @@ pixels as non-palette entries.
 ### Read a composited sprite grid
 
 `inspect_sprite` still returns the existing per-layer pixel list, and now also
-returns a compact `composite_grid` for frame zero when both dimensions are at
+returns a compact `composite_grid` for the inspected frame when both dimensions are at
 most 64 pixels. Each grid row runs left to right; `.` means transparent, while
 each other one-character symbol is a visible composite color named in
 `composite_grid_legend`. Symbols are assigned in stable top-to-bottom,
@@ -232,8 +241,8 @@ existing inspection metadata and per-layer pixel data remain available.
 
 ### Required composite audit for sprite artwork
 
-For every sprite created or edited with this project, the composited
-frame-zero image is the source of truth for visual review. Before an asset is
+For every sprite created or edited with this project, the composited image
+of each edited frame is the source of truth for visual review. Before an asset is
 considered ready, inspect `composite_grid` and its legend for a continuous
 silhouette, unintended transparent gaps, detached pixels, and incorrect
 overdraw. Then review a magnified nearest-neighbor render of the composited
