@@ -19,6 +19,8 @@ This prototype currently provides:
 - `replace_color` — replace one exact visible RGB(A) color across frame-zero image layers.
 - `inspect_sprite` — read metadata, visible per-layer pixels, and composited color usage for one frame (frame zero by default).
 - `create_frame` — append an empty frame, or a copy of an existing frame.
+- `set_frame_duration` — set how long one frame is displayed, in milliseconds.
+- `create_tag` — name an inclusive frame range as an animation tag with a playback direction.
 - `create_layer` — add a named image layer to an existing sprite.
 - `rename_layer` — rename one exactly matched layer.
 - `delete_layer` — delete one exactly matched layer.
@@ -173,17 +175,39 @@ into new, unlinked cels, so later edits to the copy never change the source.
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","frame_index":1,"pixels":[{"x":7,"y":4,"color":"#FF2A2A"}]}
 ```
 
-Animation tags, playback timing, and GIF or sprite-sheet export are not yet
-supported. Run the composite audit below on every frame you edit by passing its
-`frame_index` to `inspect_sprite`.
-
-`inspect_sprite` reports `frameCount`, the `inspectedFrame`, and a `frames`
-list with every frame's `durationMs`. Each entry in `layers` includes `hasCel`,
-which says whether that layer has a cel on the inspected frame. Only the
-inspected frame's pixels and composite are returned.
+`set_frame_duration` changes the duration of exactly one frame. `duration_ms`
+must be a whole number from 1 to 65535 (the range the `.aseprite` format can
+store); other frames, pixels, and tags are left unchanged. New frames default to
+100 ms.
 
 ```json
-"frames": [{"index":0,"durationMs":100},{"index":1,"durationMs":250}]
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","frame_index":1,"duration_ms":250}
+```
+
+`create_tag` names an inclusive, zero-based frame range. `direction` is
+`forward` (default), `reverse`, `pingpong`, or `pingpong_reverse`, the same
+strings Aseprite writes in its sprite-sheet JSON. `from_frame` must not exceed
+`to_frame`, and `to_frame` must exist in the sprite. Tag names follow the same
+rules as layer names. A name that already exists is rejected rather than
+replaced. Tags may overlap.
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","name":"walk","from_frame":4,"to_frame":11,"direction":"pingpong"}
+```
+
+Playback previews and GIF or sprite-sheet export are not yet supported. Run
+the composite audit below on every frame you edit by passing its `frame_index`
+to `inspect_sprite`.
+
+`inspect_sprite` reports `frameCount`, the `inspectedFrame`, a `frames` list
+with every frame's `durationMs`, and a `tags` list ordered by start frame (as
+Aseprite stores them). Each entry in `layers` includes `hasCel`, which says
+whether that layer has a cel on the inspected frame. Only the inspected frame's
+pixels and composite are returned.
+
+```json
+"frames": [{"index":0,"durationMs":100},{"index":1,"durationMs":250}],
+"tags": [{"name":"idle","fromFrame":0,"toFrame":3,"direction":"forward"}]
 ```
 
 ### Inspect and revise a sprite palette

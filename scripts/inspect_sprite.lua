@@ -149,6 +149,24 @@ for _, frame in ipairs(sprite.frames) do
   })
 end
 
+local function tag_direction(ani_dir)
+  if ani_dir == AniDir.FORWARD then return "forward" end
+  if ani_dir == AniDir.REVERSE then return "reverse" end
+  if ani_dir == AniDir.PING_PONG then return "pingpong" end
+  if ani_dir == AniDir.PING_PONG_REVERSE then return "pingpong_reverse" end
+  return tostring(ani_dir)
+end
+
+local tags = {}
+for _, tag in ipairs(sprite.tags) do
+  table.insert(tags, {
+    name = tag.name,
+    fromFrame = tag.fromFrame.frameNumber - 1,
+    toFrame = tag.toFrame.frameNumber - 1,
+    direction = tag_direction(tag.aniDir),
+  })
+end
+
 local pixels = {}
 local pixels_truncated = false
 visit_layers(sprite.layers, true, function(layer, is_visible)
@@ -188,6 +206,7 @@ local result = {
   frameCount = #sprite.frames,
   inspectedFrame = frame_index,
   frames = frames,
+  tags = tags,
   layers = layers,
   pixels = pixels,
   pixelLimit = max_pixels,
