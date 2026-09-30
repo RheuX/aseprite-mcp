@@ -17,12 +17,13 @@ This prototype currently provides:
 - `erase_pixels` — deterministically make selected pixels transparent.
 - `fill_region` — flood-fill one bounded connected region.
 - `replace_color` — replace one exact visible RGB(A) color across frame-zero image layers.
-- `inspect_sprite` — read frame-zero metadata, visible per-layer pixels, and composited color usage.
+- `inspect_sprite` — read metadata, visible per-layer pixels, and composited color usage for one frame (frame zero by default).
+- `create_frame` — append an empty frame, or a copy of an existing frame.
 - `create_layer` — add a named image layer to an existing sprite.
 - `rename_layer` — rename one exactly matched layer.
 - `delete_layer` — delete one exactly matched layer.
 - `set_layer_visibility` — show or hide one exactly matched layer.
-- `export_png` — export an existing sprite to a new PNG file.
+- `export_png` — export frame zero of an existing sprite to a new PNG file.
 
 ## Requirements
 
@@ -150,6 +151,31 @@ order; when supplied,
 it targets that image layer or creates it when it does not yet exist.
 `erase_pixels` rejects background-layer targets because background layers
 cannot represent transparent pixels.
+
+### Work with animation frames
+
+Frames are addressed by a zero-based `frame_index`. `draw_pixels`,
+`draw_rectangle`, `draw_line`, `erase_pixels`, `fill_region`, and
+`inspect_sprite` accept an optional `frame_index`; omitting it targets frame
+zero, so existing calls behave as before. Negative, fractional, or out-of-range
+indices are rejected before the sprite is saved.
+
+`create_frame` always appends a frame and returns its `frame_index` and the new
+`frame_count`. Omitting `source_frame` appends an empty frame. Supplying
+`source_frame` copies that frame's image cels, positions, opacity, and duration
+into new, unlinked cels, so later edits to the copy never change the source.
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","source_frame":0}
+```
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","frame_index":1,"pixels":[{"x":7,"y":4,"color":"#FF2A2A"}]}
+```
+
+Animation tags, playback timing, and GIF or sprite-sheet export are not yet
+supported. Run the composite audit below on every frame you edit by passing its
+`frame_index` to `inspect_sprite`.
 
 ### Inspect and revise a sprite palette
 
@@ -333,5 +359,5 @@ remains portable even when a local `.env` has an unavailable Aseprite binary.
 
 This is an early prototype. It supports only the tools above, accepts
 only absolute `.aseprite` paths, does not execute caller-provided Lua, and does
-not control an already-open Aseprite GUI session. Inspection is limited to
-frame zero, visible image layers, and at most 4,096 non-transparent pixels.
+not control an already-open Aseprite GUI session. Inspection covers one frame
+per call, visible image layers, and at most 4,096 non-transparent pixels.

@@ -35,6 +35,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.deepEqual(
     tools.map(({ name }) => name).sort(),
     [
+      "create_frame",
       "create_layer",
       "create_sprite",
       "delete_layer",
@@ -92,6 +93,16 @@ test("advertises strict schemas and structured outputs for every public tool", a
   }
   assert.equal(tools.find(({ name }) => name === "draw_rectangle").inputSchema.properties.color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
   assert.equal(tools.find(({ name }) => name === "erase_pixels").inputSchema.properties.pixels.items.additionalProperties, false);
+
+  const createFrame = tools.find(({ name }) => name === "create_frame");
+  assertStrictSuccessSchema(createFrame.outputSchema, ["input_path", "frame_index", "frame_count"]);
+  assert.equal(createFrame.inputSchema.properties.source_frame.type, "integer");
+  assert.equal(createFrame.inputSchema.properties.source_frame.minimum, 0);
+  for (const toolName of ["draw_pixels", "draw_rectangle", "draw_line", "erase_pixels", "fill_region", "inspect_sprite"]) {
+    const frameIndex = tools.find(({ name }) => name === toolName).inputSchema.properties.frame_index;
+    assert.equal(frameIndex.type, "integer", `${toolName} must accept frame_index`);
+    assert.equal(frameIndex.minimum, 0);
+  }
 
   const exportPng = tools.find(({ name }) => name === "export_png");
   assertStrictSuccessSchema(exportPng.outputSchema, ["input_path", "output_path", "bytes"]);
