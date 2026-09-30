@@ -53,8 +53,15 @@ local function grid_symbol(index)
   return utf8.char(0xE000 + index - #grid_symbols - 1)
 end
 
+local function rgba_color(pixel)
+  local pc = app.pixelColor
+  return Color{ r = pc.rgbaR(pixel), g = pc.rgbaG(pixel), b = pc.rgbaB(pixel), a = pc.rgbaA(pixel) }
+end
+
 local function composite_image(sprite)
-  local image = Image(sprite.spec)
+  -- Render to RGB so alpha is authoritative; an indexed composite cannot distinguish transparency
+  -- from opaque background pixels that use the transparent palette index.
+  local image = Image(ImageSpec{ width = sprite.width, height = sprite.height, colorMode = ColorMode.RGB })
   image:clear()
   image:drawSprite(sprite, frame_number)
   return image
@@ -75,12 +82,8 @@ local function composite_grid(sprite)
     local row = {}
     for x = 0, sprite.width - 1 do
       local pixel = image:getPixel(x, y)
-      local is_visible = image.colorMode == ColorMode.INDEXED
-        and pixel ~= image.spec.transparentColor
-        or Color(pixel).alpha > 0
-      if is_visible then
-        local color = pixel_color(sprite, image, pixel)
-        local color_key = color_string(color)
+      if app.pixelColor.rgbaA(pixel) > 0 then
+        local color_key = color_string(rgba_color(pixel))
         local symbol = symbols_by_color[color_key]
         if not symbol then
           symbol = grid_symbol(next_symbol_index)
@@ -106,11 +109,8 @@ local function color_summary(sprite)
   for y = 0, sprite.height - 1 do
     for x = 0, sprite.width - 1 do
       local pixel = image:getPixel(x, y)
-      local is_visible = image.colorMode == ColorMode.INDEXED
-        and pixel ~= image.spec.transparentColor
-        or Color(pixel).alpha > 0
-      if is_visible then
-        local color_key = color_string(pixel_color(sprite, image, pixel))
+      if app.pixelColor.rgbaA(pixel) > 0 then
+        local color_key = color_string(rgba_color(pixel))
         if not counts[color_key] then table.insert(colors, color_key) end
         counts[color_key] = (counts[color_key] or 0) + 1
       end
@@ -137,8 +137,17 @@ visit_layers(sprite.layers, true, function(layer)
     name = layer.name,
     type = layer_type(layer),
     visible = layer.isVisible,
+    hasCel = layer.isImage and layer:cel(frame_number) ~= nil,
   })
 end)
+
+local frames = {}
+for _, frame in ipairs(sprite.frames) do
+  table.insert(frames, {
+    index = frame.frameNumber - 1,
+    durationMs = math.floor(frame.duration * 1000 + 0.5),
+  })
+end
 
 local pixels = {}
 local pixels_truncated = false
@@ -178,6 +187,7 @@ local result = {
   colorMode = color_mode_name(sprite.colorMode),
   frameCount = #sprite.frames,
   inspectedFrame = frame_index,
+  frames = frames,
   layers = layers,
   pixels = pixels,
   pixelLimit = max_pixels,

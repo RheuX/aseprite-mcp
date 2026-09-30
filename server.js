@@ -178,10 +178,15 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   colorMode: z.string(),
   frameCount: z.number().int().positive(),
   inspectedFrame: z.number().int().nonnegative(),
+  frames: z.array(z.strictObject({
+    index: z.number().int().nonnegative(),
+    durationMs: z.number().int().nonnegative(),
+  })),
   layers: z.array(z.strictObject({
     name: z.string(),
     type: z.string(),
     visible: z.boolean(),
+    hasCel: z.boolean(),
   })),
   pixels: z.array(z.strictObject({
     layer: z.string(),
@@ -981,7 +986,7 @@ export async function startServer() {
     "inspect_sprite",
     {
       title: "Inspect Aseprite Sprite",
-      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata, visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
+      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs and whether each layer has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
       inputSchema: INSPECT_SPRITE_INPUT_SCHEMA,
       outputSchema: INSPECT_SPRITE_SUCCESS_SCHEMA,
     },

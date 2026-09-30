@@ -26,6 +26,7 @@ const CREATE_OFFSET_CEL_SCRIPT = join(testDirectory, "fixtures/create_offset_cel
 const CREATE_OFFCANVAS_CEL_SCRIPT = join(testDirectory, "fixtures/create_offcanvas_cel.lua");
 const CREATE_INDEXED_SPRITE_SCRIPT = join(testDirectory, "fixtures/create_indexed_sprite.lua");
 const CREATE_INDEXED_BACKGROUND_SCRIPT = join(testDirectory, "fixtures/create_indexed_background.lua");
+const SET_FRAME_DURATION_SCRIPT = join(testDirectory, "fixtures/set_frame_duration.lua");
 
 async function createGroupedLayer(groupName, layerName) {
   await executeFile(process.env.ASEPRITE_PATH, [
@@ -68,6 +69,16 @@ async function createIndexedBackground(outputPath) {
     "--batch",
     "--script-param", `output_path=${outputPath}`,
     "--script", CREATE_INDEXED_BACKGROUND_SCRIPT,
+  ]);
+}
+
+async function setFrameDuration(inputPath, frameIndex, durationMs) {
+  await executeFile(process.env.ASEPRITE_PATH, [
+    "--batch",
+    "--script-param", `input_path=${inputPath}`,
+    "--script-param", `frame_index=${frameIndex}`,
+    "--script-param", `duration_ms=${durationMs}`,
+    "--script", SET_FRAME_DURATION_SCRIPT,
   ]);
 }
 
@@ -627,6 +638,61 @@ test("draws into a named layer on a nonzero frame", { skip: !runIntegrationTests
   });
 });
 
+test("inspects distinct composites and stable frame metadata per frame", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-metadata", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+    await server.createFrame({ input_path: spritePath });
+    await server.drawPixels({ input_path: spritePath, frame_index: 1, pixels: [{ x: 7, y: 7, color: "#00FF00" }] });
+    await setFrameDuration(spritePath, 0, 250);
+
+    const frameZero = await server.inspectSprite({ input_path: spritePath });
+    const frameOne = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    assert.equal(frameZero.inspectedFrame, 0);
+    assert.equal(frameOne.inspectedFrame, 1);
+    assert.equal(frameZero.frameCount, 2);
+    assert.equal(frameOne.frameCount, 2);
+    assert.deepEqual(frameZero.frames, [{ index: 0, durationMs: 250 }, { index: 1, durationMs: 100 }]);
+    assert.deepEqual(frameOne.frames, frameZero.frames);
+    assert.deepEqual(frameZero.composite_grid, ["A.......", "........", "........", "........", "........", "........", "........", "........"]);
+    assert.deepEqual(frameZero.composite_grid_legend, { A: "#FF0000FF" });
+    assert.deepEqual(frameOne.composite_grid, ["........", "........", "........", "........", "........", "........", "........", ".......A"]);
+    assert.deepEqual(frameOne.composite_grid_legend, { A: "#00FF00FF" });
+
+    await server.createFrame({ input_path: spritePath, source_frame: 0 });
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath, frame_index: 2 })).frames,
+      [{ index: 0, durationMs: 250 }, { index: 1, durationMs: 100 }, { index: 2, durationMs: 250 }]);
+  });
+});
+
+test("composites visible layers on a nonzero frame and reports per-frame cels", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-layers", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, layer_name: "Base", pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+    await server.createFrame({ input_path: spritePath });
+    await server.drawPixels({ input_path: spritePath, layer_name: "Base", frame_index: 1, pixels: [{ x: 1, y: 1, color: "#FF0000" }, { x: 2, y: 1, color: "#FF0000" }] });
+    await server.drawPixels({ input_path: spritePath, layer_name: "Detail", frame_index: 1, pixels: [{ x: 2, y: 1, color: "#0000FF" }] });
+
+    const frameZero = await server.inspectSprite({ input_path: spritePath });
+    const frameOne = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    const hasCel = (inspected, name) => inspected.layers.find((layer) => layer.name === name).hasCel;
+    assert.equal(hasCel(frameZero, "Base"), true);
+    assert.equal(hasCel(frameZero, "Detail"), false);
+    assert.equal(hasCel(frameOne, "Base"), true);
+    assert.equal(hasCel(frameOne, "Detail"), true);
+    assert.deepEqual(frameOne.composite_grid.slice(0, 2), ["........", ".AB....."]);
+    assert.deepEqual(frameOne.composite_grid_legend, { A: "#FF0000FF", B: "#0000FFFF" });
+
+    await server.setLayerVisibility({ input_path: spritePath, layer_name: "Detail", visible: false });
+    const hidden = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
+    const detail = hidden.layers.find((layer) => layer.name === "Detail");
+    assert.equal(detail.visible, false);
+    assert.equal(detail.hasCel, true);
+    assert.deepEqual(hidden.composite_grid.slice(0, 2), ["........", ".AA....."]);
+    assert.deepEqual(hidden.composite_grid_legend, { A: "#FF0000FF" });
+    assert.deepEqual(hidden.colors, [{ color: "#FF0000FF", pixel_count: 2 }]);
+    assert.deepEqual(pixelKeys(hidden, "Detail"), []);
+  });
+});
+
 test("keeps indexed transparency when duplicating and drawing on a nonzero frame", { skip: !runIntegrationTests }, async () => {
   const indexedPath = join(tmpdir(), "aseprite-mcp-indexed-frames.aseprite");
   try {
@@ -643,6 +709,8 @@ test("keeps indexed transparency when duplicating and drawing on a nonzero frame
     assert.deepEqual(frameOne.map(({ x, y }) => `${x},${y}`).sort(), ["0,0", "5,5"]);
     assert.deepEqual(frameTwo.pixels.filter((pixel) => pixel.layer === "Indexed Sparse").map(({ x, y }) => `${x},${y}`), ["9,9"]);
     assert.equal(frameTwo.colors.length, 1);
+    assert.equal(frameTwo.composite_grid.join("").replaceAll(".", ""), "A");
+    assert.equal(frameTwo.composite_grid[9][9], "A");
   } finally {
     await rm(indexedPath, { force: true });
   }
