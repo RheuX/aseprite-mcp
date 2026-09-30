@@ -26,7 +26,6 @@ const CREATE_OFFSET_CEL_SCRIPT = join(testDirectory, "fixtures/create_offset_cel
 const CREATE_OFFCANVAS_CEL_SCRIPT = join(testDirectory, "fixtures/create_offcanvas_cel.lua");
 const CREATE_INDEXED_SPRITE_SCRIPT = join(testDirectory, "fixtures/create_indexed_sprite.lua");
 const CREATE_INDEXED_BACKGROUND_SCRIPT = join(testDirectory, "fixtures/create_indexed_background.lua");
-const SET_FRAME_DURATION_SCRIPT = join(testDirectory, "fixtures/set_frame_duration.lua");
 
 async function createGroupedLayer(groupName, layerName) {
   await executeFile(process.env.ASEPRITE_PATH, [
@@ -69,16 +68,6 @@ async function createIndexedBackground(outputPath) {
     "--batch",
     "--script-param", `output_path=${outputPath}`,
     "--script", CREATE_INDEXED_BACKGROUND_SCRIPT,
-  ]);
-}
-
-async function setFrameDuration(inputPath, frameIndex, durationMs) {
-  await executeFile(process.env.ASEPRITE_PATH, [
-    "--batch",
-    "--script-param", `input_path=${inputPath}`,
-    "--script-param", `frame_index=${frameIndex}`,
-    "--script-param", `duration_ms=${durationMs}`,
-    "--script", SET_FRAME_DURATION_SCRIPT,
   ]);
 }
 
@@ -643,7 +632,7 @@ test("inspects distinct composites and stable frame metadata per frame", { skip:
     await server.drawPixels({ input_path: spritePath, pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
     await server.createFrame({ input_path: spritePath });
     await server.drawPixels({ input_path: spritePath, frame_index: 1, pixels: [{ x: 7, y: 7, color: "#00FF00" }] });
-    await setFrameDuration(spritePath, 0, 250);
+    await server.setFrameDuration({ input_path: spritePath, frame_index: 0, duration_ms: 250 });
 
     const frameZero = await server.inspectSprite({ input_path: spritePath });
     const frameOne = await server.inspectSprite({ input_path: spritePath, frame_index: 1 });
@@ -739,6 +728,113 @@ test("rejects out-of-range frames without saving the sprite", { skip: !runIntegr
     assert.deepEqual(await readFile(spritePath), before);
     assert.equal((await stat(spritePath)).mtimeMs, beforeStat.mtimeMs);
   });
+});
+
+test("sets durations on individual frames without touching other frames or artwork", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("frame-duration", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+    await server.createFrame({ input_path: spritePath, source_frame: 0 });
+    await server.createFrame({ input_path: spritePath, source_frame: 0 });
+    const composites = async () => Promise.all([0, 1, 2].map(async (frameIndex) => {
+      const inspected = await server.inspectSprite({ input_path: spritePath, frame_index: frameIndex });
+      return { pixels: pixelKeys(inspected), grid: inspected.composite_grid, legend: inspected.composite_grid_legend };
+    }));
+    const artworkBefore = await composites();
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath })).frames,
+      [{ index: 0, durationMs: 100 }, { index: 1, durationMs: 100 }, { index: 2, durationMs: 100 }]);
+
+    assert.deepEqual(await server.setFrameDuration({ input_path: spritePath, frame_index: 0, duration_ms: 100 }),
+      { inputPath: spritePath, frameIndex: 0, durationMs: 100 });
+    await server.setFrameDuration({ input_path: spritePath, frame_index: 1, duration_ms: 250 });
+    await server.setFrameDuration({ input_path: spritePath, frame_index: 2, duration_ms: 40 });
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath, frame_index: 2 })).frames,
+      [{ index: 0, durationMs: 100 }, { index: 1, durationMs: 250 }, { index: 2, durationMs: 40 }]);
+
+    await server.setFrameDuration({ input_path: spritePath, frame_index: 2, duration_ms: 65535 });
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath })).frames,
+      [{ index: 0, durationMs: 100 }, { index: 1, durationMs: 250 }, { index: 2, durationMs: 65535 }]);
+    assert.deepEqual(await composites(), artworkBefore);
+  });
+});
+
+test("creates animation tags with every supported direction", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("tag-directions", async (spritePath) => {
+    for (let index = 0; index < 5; index += 1) await server.createFrame({ input_path: spritePath });
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath })).tags, []);
+
+    assert.deepEqual(await server.createTag({ input_path: spritePath, name: "idle", from_frame: 0, to_frame: 2 }),
+      { inputPath: spritePath, name: "idle", fromFrame: 0, toFrame: 2, direction: "forward" });
+    await server.createTag({ input_path: spritePath, name: "back", from_frame: 3, to_frame: 5, direction: "reverse" });
+    await server.createTag({ input_path: spritePath, name: "bounce", from_frame: 1, to_frame: 4, direction: "pingpong" });
+    await server.createTag({ input_path: spritePath, name: "single", from_frame: 5, to_frame: 5, direction: "pingpong_reverse" });
+
+    // Aseprite keeps tags ordered by start frame, not creation order.
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath, frame_index: 5 })).tags, [
+      { name: "idle", fromFrame: 0, toFrame: 2, direction: "forward" },
+      { name: "bounce", fromFrame: 1, toFrame: 4, direction: "pingpong" },
+      { name: "back", fromFrame: 3, toFrame: 5, direction: "reverse" },
+      { name: "single", fromFrame: 5, toFrame: 5, direction: "pingpong_reverse" },
+    ]);
+  });
+});
+
+test("rejects invalid timing and tag requests without saving the sprite", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("tag-invalid", async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, pixels: [{ x: 1, y: 1, color: "#FF0000" }] });
+    await server.createFrame({ input_path: spritePath });
+    await server.createTag({ input_path: spritePath, name: "idle", from_frame: 0, to_frame: 1, direction: "pingpong" });
+    const before = await readFile(spritePath);
+    const beforeStat = await stat(spritePath);
+
+    await assert.rejects(() => server.createTag({ input_path: spritePath, name: "idle", from_frame: 0, to_frame: 0, direction: "reverse" }), /tag already exists: idle/);
+    await assert.rejects(() => server.createTag({ input_path: spritePath, name: "walk", from_frame: 1, to_frame: 2 }), /to_frame out of range: 2 \(sprite has 2 frames\)/);
+    await assert.rejects(() => server.createTag({ input_path: spritePath, name: "walk", from_frame: 1, to_frame: 0 }), /from_frame must be less than or equal to to_frame/);
+    await assert.rejects(() => server.setFrameDuration({ input_path: spritePath, frame_index: 2, duration_ms: 100 }), /frame_index out of range: 2 \(sprite has 2 frames\)/);
+    for (const durationMs of [0, -5, 12.5, 65536]) {
+      await assert.rejects(() => server.setFrameDuration({ input_path: spritePath, frame_index: 0, duration_ms: durationMs }), /duration_ms must be an integer between 1 and 65535/);
+    }
+
+    assert.deepEqual(await readFile(spritePath), before);
+    assert.equal((await stat(spritePath)).mtimeMs, beforeStat.mtimeMs);
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath })).tags, [{ name: "idle", fromFrame: 0, toFrame: 1, direction: "pingpong" }]);
+  });
+});
+
+test("builds idle, walk, and attack animations with explicit timing through the MCP", { skip: !runIntegrationTests }, async () => {
+  const spritePath = join(tmpdir(), "aseprite-mcp-animation-tags.aseprite");
+  const animations = [
+    { name: "idle", from: 0, to: 3, durationMs: 150, direction: "pingpong" },
+    { name: "walk", from: 4, to: 11, durationMs: 80, direction: "forward" },
+    { name: "attack", from: 12, to: 17, durationMs: 60, direction: "forward" },
+  ];
+  try {
+    await rm(spritePath, { force: true });
+    await withMcpClient(async (callTool) => {
+      await callTool("create_sprite", { width: 8, height: 8, output_path: spritePath });
+      for (let index = 1; index < 18; index += 1) {
+        assert.equal((await callTool("create_frame", { input_path: spritePath })).frame_index, index);
+      }
+      for (const { name, from, to, durationMs, direction } of animations) {
+        for (let frameIndex = from; frameIndex <= to; frameIndex += 1) {
+          assert.deepEqual(await callTool("set_frame_duration", { input_path: spritePath, frame_index: frameIndex, duration_ms: durationMs }),
+            { ok: true, input_path: spritePath, frame_index: frameIndex, duration_ms: durationMs });
+        }
+        assert.deepEqual(await callTool("create_tag", { input_path: spritePath, name, from_frame: from, to_frame: to, direction }),
+          { ok: true, input_path: spritePath, name, from_frame: from, to_frame: to, direction });
+      }
+      await callTool("set_frame_duration", { input_path: spritePath, frame_index: 17, duration_ms: 200 });
+
+      const inspected = await callTool("inspect_sprite", { input_path: spritePath, frame_index: 12 });
+      assert.equal(inspected.frameCount, 18);
+      assert.deepEqual(inspected.tags, animations.map(({ name, from, to, direction }) => ({ name, fromFrame: from, toFrame: to, direction })));
+      assert.deepEqual(inspected.frames, Array.from({ length: 18 }, (_, index) => ({
+        index,
+        durationMs: index === 17 ? 200 : animations.find(({ from, to }) => index >= from && index <= to).durationMs,
+      })));
+    });
+  } finally {
+    await rm(spritePath, { force: true });
+  }
 });
 
 test("exports only frame zero from a multi-frame sprite", { skip: !runIntegrationTests }, async () => {

@@ -34,14 +34,21 @@ const INSPECT_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/inspect_sprite.
 const MANAGE_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/manage_layers.lua");
 const REPLACE_COLOR_SCRIPT = resolve(projectDirectory, "scripts/replace_color.lua");
 const CREATE_FRAME_SCRIPT = resolve(projectDirectory, "scripts/create_frame.lua");
+const SET_FRAME_DURATION_SCRIPT = resolve(projectDirectory, "scripts/set_frame_duration.lua");
+const CREATE_TAG_SCRIPT = resolve(projectDirectory, "scripts/create_tag.lua");
 const MAX_DIMENSION = 16384;
 const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
+// .aseprite stores frame durations as an unsigned 16-bit millisecond value.
+const MAX_FRAME_DURATION_MS = 65535;
+const TAG_DIRECTIONS = ["forward", "reverse", "pingpong", "pingpong_reverse"];
 const HEX_COLOR = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const INSPECT_RESULT_PREFIX = "__ASEPRITE_MCP_INSPECT_JSON__";
 const DRAW_RESULT_PREFIX = "__ASEPRITE_MCP_DRAW_RESULT__";
 const REPLACE_COLOR_RESULT_PREFIX = "__ASEPRITE_MCP_REPLACE_COLOR_RESULT__";
 const CREATE_FRAME_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_FRAME__";
+const SET_FRAME_DURATION_RESULT_PREFIX = "__ASEPRITE_MCP_SET_FRAME_DURATION__";
+const CREATE_TAG_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_TAG__";
 const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .min(1, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
@@ -50,16 +57,18 @@ const coordinateSchema = (name) => z.number({ error: `${name} must be an integer
   .int({ error: `${name} must be an integer` });
 const colorSchema = z.string({ error: "color must be #RRGGBB or #RRGGBBAA" })
   .regex(HEX_COLOR, { error: "color must be #RRGGBB or #RRGGBBAA" });
-const LAYER_NAME_SCHEMA = z.string({ error: "layer_name must be a non-empty printable string up to 128 characters" })
-  .min(1, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-  .max(128, { error: "layer_name must be a non-empty printable string up to 128 characters" })
-  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: "layer_name must be a non-empty printable string up to 128 characters" });
+const printableNameSchema = (name) => z.string({ error: `${name} must be a non-empty printable string up to 128 characters` })
+  .min(1, { error: `${name} must be a non-empty printable string up to 128 characters` })
+  .max(128, { error: `${name} must be a non-empty printable string up to 128 characters` })
+  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: `${name} must be a non-empty printable string up to 128 characters` });
+const LAYER_NAME_SCHEMA = printableNameSchema("layer_name");
 const OPTIONAL_LAYER_SCHEMA = LAYER_NAME_SCHEMA.optional();
-const frameIndexSchema = (name) => z.number({ error: `${name} must be a non-negative integer` })
+const requiredFrameIndexSchema = (name) => z.number({ error: `${name} must be a non-negative integer` })
   .int({ error: `${name} must be a non-negative integer` })
-  .min(0, { error: `${name} must be a non-negative integer` })
-  .optional();
+  .min(0, { error: `${name} must be a non-negative integer` });
+const frameIndexSchema = (name) => requiredFrameIndexSchema(name).optional();
 const OPTIONAL_FRAME_INDEX_SCHEMA = frameIndexSchema("frame_index");
+const TAG_DIRECTION_SCHEMA = z.enum(TAG_DIRECTIONS, { error: `direction must be one of ${TAG_DIRECTIONS.join(", ")}` });
 
 export const CREATE_SPRITE_INPUT_SCHEMA = z.strictObject({
   width: dimensionSchema("width"),
@@ -131,6 +140,21 @@ export const CREATE_FRAME_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   source_frame: frameIndexSchema("source_frame"),
 });
+export const SET_FRAME_DURATION_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  frame_index: requiredFrameIndexSchema("frame_index"),
+  duration_ms: z.number({ error: `duration_ms must be an integer between 1 and ${MAX_FRAME_DURATION_MS}` })
+    .int({ error: `duration_ms must be an integer between 1 and ${MAX_FRAME_DURATION_MS}` })
+    .min(1, { error: `duration_ms must be an integer between 1 and ${MAX_FRAME_DURATION_MS}` })
+    .max(MAX_FRAME_DURATION_MS, { error: `duration_ms must be an integer between 1 and ${MAX_FRAME_DURATION_MS}` }),
+});
+export const CREATE_TAG_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  name: printableNameSchema("name"),
+  from_frame: requiredFrameIndexSchema("from_frame"),
+  to_frame: requiredFrameIndexSchema("to_frame"),
+  direction: TAG_DIRECTION_SCHEMA.optional(),
+});
 export const CREATE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   layer_name: LAYER_NAME_SCHEMA,
@@ -182,6 +206,12 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
     index: z.number().int().nonnegative(),
     durationMs: z.number().int().nonnegative(),
   })),
+  tags: z.array(z.strictObject({
+    name: z.string(),
+    fromFrame: z.number().int().nonnegative(),
+    toFrame: z.number().int().nonnegative(),
+    direction: TAG_DIRECTION_SCHEMA,
+  })),
   layers: z.array(z.strictObject({
     name: z.string(),
     type: z.string(),
@@ -210,6 +240,20 @@ const CREATE_FRAME_SUCCESS_SCHEMA = z.strictObject({
   input_path: z.string(),
   frame_index: z.number().int().nonnegative(),
   frame_count: z.number().int().positive(),
+});
+const SET_FRAME_DURATION_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  frame_index: z.number().int().nonnegative(),
+  duration_ms: z.number().int().positive(),
+});
+const CREATE_TAG_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  name: z.string(),
+  from_frame: z.number().int().nonnegative(),
+  to_frame: z.number().int().nonnegative(),
+  direction: TAG_DIRECTION_SCHEMA,
 });
 const CREATE_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
@@ -338,6 +382,27 @@ export function validateCreateFrameInput(input) {
     throw new Error("input_path must end with .aseprite");
   }
   return { inputPath: resolvedInputPath, sourceFrame };
+}
+
+export function validateSetFrameDurationInput(input) {
+  const { input_path: inputPath, frame_index: frameIndex, duration_ms: durationMs } = parseToolInput(SET_FRAME_DURATION_INPUT_SCHEMA, input);
+  if (!isAbsolute(inputPath)) throw new Error("input_path must be an absolute path");
+  const resolvedInputPath = resolve(inputPath);
+  if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
+    throw new Error("input_path must end with .aseprite");
+  }
+  return { inputPath: resolvedInputPath, frameIndex, durationMs };
+}
+
+export function validateCreateTagInput(input) {
+  const { input_path: inputPath, name, from_frame: fromFrame, to_frame: toFrame, direction = "forward" } = parseToolInput(CREATE_TAG_INPUT_SCHEMA, input);
+  if (!isAbsolute(inputPath)) throw new Error("input_path must be an absolute path");
+  const resolvedInputPath = resolve(inputPath);
+  if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
+    throw new Error("input_path must end with .aseprite");
+  }
+  if (fromFrame > toFrame) throw new Error("from_frame must be less than or equal to to_frame");
+  return { inputPath: resolvedInputPath, name, fromFrame, toFrame, direction };
 }
 
 export function validateExportPngInput(input) {
@@ -658,6 +723,78 @@ export async function createFrame(input) {
   return { inputPath, frameIndex, frameCount };
 }
 
+export async function setFrameDuration(input) {
+  const { inputPath, frameIndex, durationMs } = validateSetFrameDurationInput(input);
+  await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
+    throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
+  });
+  await access(SET_FRAME_DURATION_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${SET_FRAME_DURATION_SCRIPT}`);
+  });
+  await assertExistingWritableSprite(inputPath);
+  let result;
+  try {
+    result = await executeFile(ASEPRITE_EXECUTABLE, [
+      "--batch",
+      "--script-param", `input_path=${inputPath}`,
+      "--script-param", `frame_index=${frameIndex}`,
+      "--script-param", `duration_ms=${durationMs}`,
+      "--script", SET_FRAME_DURATION_SCRIPT,
+    ], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  await assertExistingWritableSprite(inputPath);
+  await verifyAsepriteReadable(inputPath);
+  const line = result.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(SET_FRAME_DURATION_RESULT_PREFIX));
+  const [savedFrameIndex, savedDurationMs] = (line?.slice(SET_FRAME_DURATION_RESULT_PREFIX.length) ?? "").split(",").map(Number);
+  if (savedFrameIndex !== frameIndex || savedDurationMs !== durationMs) {
+    throw new Error(`Aseprite frame duration update did not return the requested duration.\nstdout:\n${result.stdout.trim() || "(no stdout)"}`);
+  }
+  return { inputPath, frameIndex, durationMs };
+}
+
+export async function createTag(input) {
+  const { inputPath, name, fromFrame, toFrame, direction } = validateCreateTagInput(input);
+  await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
+    throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
+  });
+  await access(CREATE_TAG_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${CREATE_TAG_SCRIPT}`);
+  });
+  await assertExistingWritableSprite(inputPath);
+  let result;
+  try {
+    result = await executeFile(ASEPRITE_EXECUTABLE, [
+      "--batch",
+      "--script-param", `input_path=${inputPath}`,
+      "--script-param", `name=${name}`,
+      "--script-param", `from_frame=${fromFrame}`,
+      "--script-param", `to_frame=${toFrame}`,
+      "--script-param", `direction=${direction}`,
+      "--script", CREATE_TAG_SCRIPT,
+    ], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  await assertExistingWritableSprite(inputPath);
+  await verifyAsepriteReadable(inputPath);
+  const line = result.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(CREATE_TAG_RESULT_PREFIX));
+  const [savedFromFrame, savedToFrame] = (line?.slice(CREATE_TAG_RESULT_PREFIX.length) ?? "").split(",").map(Number);
+  if (savedFromFrame !== fromFrame || savedToFrame !== toFrame) {
+    throw new Error(`Aseprite tag creation did not return the requested frame range.\nstdout:\n${result.stdout.trim() || "(no stdout)"}`);
+  }
+  return { inputPath, name, fromFrame, toFrame, direction };
+}
+
 async function manageLayer(input, operation, validateInput) {
   const { inputPath, layerName, newName, visible } = validateInput(input);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
@@ -719,6 +856,7 @@ function parseInspectResult(stdout) {
       composite_grid: result.composite_grid ?? null,
       composite_grid_legend: Array.isArray(result.composite_grid_legend) ? {} : (result.composite_grid_legend ?? {}),
       composite_grid_omitted: result.composite_grid_omitted ?? true,
+      tags: Array.isArray(result.tags) ? result.tags : [],
       colors: result.colors ?? [],
     };
   } catch (error) {
@@ -832,6 +970,44 @@ export async function startServer() {
       try {
         const result = await createFrame(input);
         const structuredContent = { ok: true, input_path: result.inputPath, frame_index: result.frameIndex, frame_count: result.frameCount };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "set_frame_duration",
+    {
+      title: "Set Aseprite Frame Duration",
+      description: `Sets how long one zero-based frame_index is displayed, in whole milliseconds (1-${MAX_FRAME_DURATION_MS}). Other frames, pixels, and tags are unchanged. Does not run arbitrary Lua.`,
+      inputSchema: SET_FRAME_DURATION_INPUT_SCHEMA,
+      outputSchema: SET_FRAME_DURATION_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await setFrameDuration(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, frame_index: result.frameIndex, duration_ms: result.durationMs };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_tag",
+    {
+      title: "Create Aseprite Animation Tag",
+      description: `Creates a named animation tag covering the inclusive zero-based frame range from_frame..to_frame. direction is one of ${TAG_DIRECTIONS.join(", ")} (default forward). Rejects a name that already exists instead of replacing it. Does not run arbitrary Lua.`,
+      inputSchema: CREATE_TAG_INPUT_SCHEMA,
+      outputSchema: CREATE_TAG_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await createTag(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, name: result.name, from_frame: result.fromFrame, to_frame: result.toFrame, direction: result.direction };
         return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
@@ -986,7 +1162,7 @@ export async function startServer() {
     "inspect_sprite",
     {
       title: "Inspect Aseprite Sprite",
-      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs and whether each layer has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
+      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs, animation tags with their zero-based frame range and direction, and whether each layer has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
       inputSchema: INSPECT_SPRITE_INPUT_SCHEMA,
       outputSchema: INSPECT_SPRITE_SUCCESS_SCHEMA,
     },

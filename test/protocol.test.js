@@ -38,6 +38,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "create_frame",
       "create_layer",
       "create_sprite",
+      "create_tag",
       "delete_layer",
       "draw_line",
       "draw_pixels",
@@ -48,6 +49,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "inspect_sprite",
       "rename_layer",
       "replace_color",
+      "set_frame_duration",
       "set_layer_visibility",
     ],
   );
@@ -98,6 +100,16 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assertStrictSuccessSchema(createFrame.outputSchema, ["input_path", "frame_index", "frame_count"]);
   assert.equal(createFrame.inputSchema.properties.source_frame.type, "integer");
   assert.equal(createFrame.inputSchema.properties.source_frame.minimum, 0);
+  const setFrameDuration = tools.find(({ name }) => name === "set_frame_duration");
+  assertStrictSuccessSchema(setFrameDuration.outputSchema, ["input_path", "frame_index", "duration_ms"]);
+  assert.deepEqual(setFrameDuration.inputSchema.required.sort(), ["duration_ms", "frame_index", "input_path"]);
+  assert.equal(setFrameDuration.inputSchema.properties.duration_ms.type, "integer");
+  assert.equal(setFrameDuration.inputSchema.properties.duration_ms.minimum, 1);
+  assert.equal(setFrameDuration.inputSchema.properties.duration_ms.maximum, 65535);
+  const createTag = tools.find(({ name }) => name === "create_tag");
+  assertStrictSuccessSchema(createTag.outputSchema, ["input_path", "name", "from_frame", "to_frame", "direction"]);
+  assert.deepEqual(createTag.inputSchema.required.sort(), ["from_frame", "input_path", "name", "to_frame"]);
+  assert.deepEqual(createTag.inputSchema.properties.direction.enum, ["forward", "reverse", "pingpong", "pingpong_reverse"]);
   for (const toolName of ["draw_pixels", "draw_rectangle", "draw_line", "erase_pixels", "fill_region", "inspect_sprite"]) {
     const frameIndex = tools.find(({ name }) => name === toolName).inputSchema.properties.frame_index;
     assert.equal(frameIndex.type, "integer", `${toolName} must accept frame_index`);
@@ -114,6 +126,8 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_omitted);
   assert.ok(inspectSprite.outputSchema.properties.colors);
   assert.ok(inspectSprite.outputSchema.properties.frames);
+  assert.equal(inspectSprite.outputSchema.properties.tags.items.additionalProperties, false);
+  assert.deepEqual(inspectSprite.outputSchema.properties.tags.items.properties.direction.enum, ["forward", "reverse", "pingpong", "pingpong_reverse"]);
   assert.ok(inspectSprite.outputSchema.properties.layers.items.properties.hasCel);
 
   const replaceColor = tools.find(({ name }) => name === "replace_color");

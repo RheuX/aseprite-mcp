@@ -9,6 +9,7 @@ import * as server from "../server.js";
 const {
   validateCreateLayerInput,
   validateCreateFrameInput,
+  validateCreateTagInput,
   validateCreateSpriteInput,
   validateDeleteLayerInput,
   validateDrawLineInput,
@@ -19,6 +20,7 @@ const {
   validateFillRegionInput,
   validateReplaceColorInput,
   validateRenameLayerInput,
+  validateSetFrameDurationInput,
   validateSetLayerVisibilityInput,
 } = server;
 const testSpritePath = join(tmpdir(), "aseprite-mcp-test.aseprite");
@@ -377,4 +379,67 @@ test("validates create_frame input", () => {
   assert.throws(() => validateCreateFrameInput({ input_path: "sprite.aseprite" }), /input_path must be an absolute path/);
   assert.throws(() => validateCreateFrameInput({ input_path: "/tmp/sprite.png" }), /input_path must end with .aseprite/);
   assert.throws(() => validateCreateFrameInput({ input_path: testSpritePath, frame_index: 1 }));
+});
+
+test("validates set_frame_duration input", () => {
+  assert.deepEqual(
+    validateSetFrameDurationInput({ input_path: testSpritePath, frame_index: 2, duration_ms: 250 }),
+    { inputPath: testSpritePath, frameIndex: 2, durationMs: 250 },
+  );
+  assert.deepEqual(
+    validateSetFrameDurationInput({ input_path: testSpritePath, frame_index: 0, duration_ms: 65535 }),
+    { inputPath: testSpritePath, frameIndex: 0, durationMs: 65535 },
+  );
+  for (const durationMs of [0, -1, 1.5, "100", 65536, undefined]) {
+    assert.throws(
+      () => validateSetFrameDurationInput({ input_path: testSpritePath, frame_index: 0, duration_ms: durationMs }),
+      /duration_ms must be an integer between 1 and 65535/,
+    );
+  }
+  for (const frameIndex of [-1, 0.5, "0", undefined]) {
+    assert.throws(
+      () => validateSetFrameDurationInput({ input_path: testSpritePath, frame_index: frameIndex, duration_ms: 100 }),
+      /frame_index must be a non-negative integer/,
+    );
+  }
+  assert.throws(() => validateSetFrameDurationInput({ input_path: "sprite.aseprite", frame_index: 0, duration_ms: 100 }), /input_path must be an absolute path/);
+  assert.throws(() => validateSetFrameDurationInput({ input_path: "/tmp/sprite.png", frame_index: 0, duration_ms: 100 }), /input_path must end with .aseprite/);
+  assert.throws(() => validateSetFrameDurationInput({ input_path: testSpritePath, frame_index: 0, duration_ms: 100, extra: true }));
+});
+
+test("validates create_tag input", () => {
+  assert.deepEqual(
+    validateCreateTagInput({ input_path: testSpritePath, name: "walk", from_frame: 4, to_frame: 11 }),
+    { inputPath: testSpritePath, name: "walk", fromFrame: 4, toFrame: 11, direction: "forward" },
+  );
+  for (const direction of ["forward", "reverse", "pingpong", "pingpong_reverse"]) {
+    assert.equal(validateCreateTagInput({ input_path: testSpritePath, name: "idle", from_frame: 0, to_frame: 0, direction }).direction, direction);
+  }
+  for (const direction of ["ping-pong", "FORWARD", "", 1]) {
+    assert.throws(
+      () => validateCreateTagInput({ input_path: testSpritePath, name: "idle", from_frame: 0, to_frame: 1, direction }),
+      /direction must be one of forward, reverse, pingpong, pingpong_reverse/,
+    );
+  }
+  for (const name of ["", "bad\nname", "x".repeat(129), 7, undefined]) {
+    assert.throws(
+      () => validateCreateTagInput({ input_path: testSpritePath, name, from_frame: 0, to_frame: 1 }),
+      /name must be a non-empty printable string up to 128 characters/,
+    );
+  }
+  for (const field of ["from_frame", "to_frame"]) {
+    for (const value of [-1, 0.5, "0", undefined]) {
+      assert.throws(
+        () => validateCreateTagInput({ input_path: testSpritePath, name: "idle", from_frame: 0, to_frame: 1, [field]: value }),
+        new RegExp(`${field} must be a non-negative integer`),
+      );
+    }
+  }
+  assert.throws(
+    () => validateCreateTagInput({ input_path: testSpritePath, name: "idle", from_frame: 3, to_frame: 2 }),
+    /from_frame must be less than or equal to to_frame/,
+  );
+  assert.throws(() => validateCreateTagInput({ input_path: "sprite.aseprite", name: "idle", from_frame: 0, to_frame: 1 }), /input_path must be an absolute path/);
+  assert.throws(() => validateCreateTagInput({ input_path: "/tmp/sprite.png", name: "idle", from_frame: 0, to_frame: 1 }), /input_path must end with .aseprite/);
+  assert.throws(() => validateCreateTagInput({ input_path: testSpritePath, name: "idle", from_frame: 0, to_frame: 1, replace: true }));
 });
