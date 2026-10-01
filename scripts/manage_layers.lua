@@ -8,7 +8,7 @@ local parent_group = app.params.parent_group
 
 if not input_path or input_path == "" then error("input_path is required") end
 if not layer_name or layer_name == "" then error("layer_name is required") end
-if operation ~= "create" and operation ~= "create_group" and operation ~= "rename" and operation ~= "delete" and operation ~= "set_visibility" then
+if operation ~= "create" and operation ~= "create_group" and operation ~= "move" and operation ~= "rename" and operation ~= "delete" and operation ~= "set_visibility" then
   error("unsupported layer operation")
 end
 
@@ -35,6 +35,23 @@ if operation == "create" or operation == "create_group" then
   local layer = operation == "create" and sprite:newLayer() or sprite:newGroup()
   layer.name = layer_name
   if parent ~= sprite then layer.parent = parent end
+  print("__ASEPRITE_MCP_LAYER_PATH__" .. selector.path(sprite, layer))
+elseif operation == "move" then
+  local layer = selector.require(sprite, layer_name)
+  local parent = sprite
+  if parent_group and parent_group ~= "" then
+    parent = selector.require(sprite, parent_group)
+    if not parent.isGroup then error("parent_group is not a group: " .. parent_group) end
+    -- Reparenting a group under itself or one of its descendants would detach it from the tree.
+    local ancestor = parent
+    while ancestor ~= sprite do
+      if ancestor == layer then error("cannot move a group into itself or its descendants: " .. layer_name) end
+      ancestor = ancestor.parent
+    end
+  end
+  if layer.parent ~= parent then require_unique_sibling_name(parent, layer.name) end
+  -- Aseprite places a reparented layer on top of its new parent's children.
+  layer.parent = parent
   print("__ASEPRITE_MCP_LAYER_PATH__" .. selector.path(sprite, layer))
 elseif operation == "rename" then
   if not new_name or new_name == "" then error("new_name is required") end

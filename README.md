@@ -23,6 +23,7 @@ This prototype currently provides:
 - `create_tag` — name an inclusive frame range as an animation tag with a playback direction.
 - `create_layer` — add a named image layer to an existing sprite, optionally inside a group.
 - `create_group` — add a named group layer, optionally nested inside another group.
+- `move_layer` — move an existing layer or group into a group, or back to the root.
 - `rename_layer` — rename one exactly matched layer or group.
 - `delete_layer` — delete one exactly matched layer or group.
 - `set_layer_visibility` — show or hide one exactly matched layer or group.
@@ -176,6 +177,11 @@ with `create_layer`'s optional `parent_group`:
 {"input_path":"/tmp/character.aseprite","layer_name":"hair_001","parent_group":"Hair"}
 ```
 
+- `move_layer` reparents an existing layer or group without redrawing it:
+  `{"input_path":"/tmp/character.aseprite","layer_name":"hair_002","parent_group":"Hair"}`.
+  Omit `parent_group` to move it to the root. The layer lands on top of the
+  target's children and keeps its cels, visibility, opacity, and blend mode.
+  A group cannot move into itself or its descendants.
 - `parent_group` selects an existing group by unique name or slash-separated
   path such as `Character/Hair`; `create_group` accepts it too, for nesting.
   A missing parent, or a parent that is not a group, is rejected.

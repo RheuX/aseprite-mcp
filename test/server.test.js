@@ -17,6 +17,7 @@ const {
   validateDrawPixelsInput,
   validateDrawRectangleInput,
   validateErasePixelsInput,
+  validateMoveLayerInput,
   validateExportCompositeInput,
   validateExportLayerInput,
   validateExportLayersInput,
@@ -404,6 +405,14 @@ test("validates strict layer operation inputs", () => {
     validateCreateGroupInput({ input_path: testSpritePath, group_name: "Hair", parent_group: "Character" }),
     { inputPath: testSpritePath, groupName: "Hair", parentGroup: "Character" },
   );
+  assert.deepEqual(
+    validateMoveLayerInput({ input_path: testSpritePath, layer_name: "hair_001", parent_group: "Character/Hair" }),
+    { inputPath: testSpritePath, layerName: "hair_001", parentGroup: "Character/Hair" },
+  );
+  assert.deepEqual(
+    validateMoveLayerInput({ input_path: testSpritePath, layer_name: "Character/Hair/hair_001" }),
+    { inputPath: testSpritePath, layerName: "Character/Hair/hair_001" },
+  );
 });
 
 test("rejects the path separator in new names but accepts it in selectors", () => {
@@ -435,7 +444,14 @@ test("validates group and parent names like layer names", () => {
       () => validateCreateLayerInput({ input_path: testSpritePath, layer_name: "hair_001", parent_group: invalidName }),
       /parent_group must be a non-empty printable string up to 128 characters/,
     );
+    assert.throws(
+      () => validateMoveLayerInput({ input_path: testSpritePath, layer_name: "hair_001", parent_group: invalidName }),
+      /parent_group must be a non-empty printable string up to 128 characters/,
+    );
   }
+  assert.throws(() => validateMoveLayerInput({ input_path: testSpritePath, layer_name: "hair_001", new_name: "x" }));
+  assert.throws(() => validateMoveLayerInput({ input_path: "relative.aseprite", layer_name: "hair_001" }), /input_path must be an absolute path/);
+  assert.throws(() => validateMoveLayerInput({ input_path: "/tmp/sprite.png", layer_name: "hair_001" }), /input_path must end with .aseprite/);
   assert.throws(() => validateCreateGroupInput({ input_path: testSpritePath, layer_name: "Hair" }));
   assert.throws(() => validateCreateGroupInput({ input_path: "relative.aseprite", group_name: "Hair" }), /input_path must be an absolute path/);
 });
