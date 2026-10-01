@@ -340,6 +340,21 @@ test("validates strict layer operation inputs", () => {
   );
 });
 
+test("rejects the path separator in new names but accepts it in selectors", () => {
+  const separatorError = /must not contain "\/" because it separates group paths/;
+  assert.throws(() => validateCreateLayerInput({ input_path: testSpritePath, layer_name: "Hair/variant" }), /layer_name must not contain/);
+  assert.throws(() => validateCreateGroupInput({ input_path: testSpritePath, group_name: "Hair/Back" }), /group_name must not contain/);
+  assert.throws(() => validateRenameLayerInput({ input_path: testSpritePath, layer_name: "variant", new_name: "Hair/variant" }), separatorError);
+
+  assert.doesNotThrow(() => validateCreateLayerInput({ input_path: testSpritePath, layer_name: "variant", parent_group: "Character/Hair" }));
+  assert.doesNotThrow(() => validateCreateGroupInput({ input_path: testSpritePath, group_name: "Back", parent_group: "Character/Hair" }));
+  assert.doesNotThrow(() => validateRenameLayerInput({ input_path: testSpritePath, layer_name: "Hair/variant", new_name: "variant_002" }));
+  assert.doesNotThrow(() => validateDeleteLayerInput({ input_path: testSpritePath, layer_name: "Hair/variant" }));
+  assert.doesNotThrow(() => validateSetLayerVisibilityInput({ input_path: testSpritePath, layer_name: "Hair/variant", visible: false }));
+  assert.doesNotThrow(() => validateDrawPixelsInput({ input_path: testSpritePath, pixels: [{ x: 0, y: 0, color: "#000000" }], layer_name: "Hair/variant" }));
+  assert.doesNotThrow(() => validateExportLayerInput({ input_path: testSpritePath, layer_name: "Hair/variant", output_path: "/tmp/layer.png" }));
+});
+
 test("validates group and parent names like layer names", () => {
   for (const invalidName of ["", "A".repeat(129), "Hair\u0001", "Hair\u0085"]) {
     assert.throws(

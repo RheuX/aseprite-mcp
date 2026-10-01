@@ -1107,3 +1107,44 @@ test("rejects missing or non-group parents and unmatched drawing paths without s
     assert.deepEqual(await readFile(spritePath), before);
   });
 });
+
+test("rejects names containing the path separator and refuses colliding paths in existing files", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.createGroup({ input_path: spritePath, group_name: "Hair" });
+    await server.createLayer({ input_path: spritePath, layer_name: "variant", parent_group: "Hair" });
+    let before = await readFile(spritePath);
+    await assert.rejects(
+      () => server.createLayer({ input_path: spritePath, layer_name: "Hair/variant" }),
+      /layer_name must not contain "\/"/,
+    );
+    await assert.rejects(
+      () => server.createGroup({ input_path: spritePath, group_name: "Hair/variant" }),
+      /group_name must not contain "\/"/,
+    );
+    await assert.rejects(
+      () => server.renameLayer({ input_path: spritePath, layer_name: "Layer 1", new_name: "Hair/variant" }),
+      /must not contain "\/"/,
+    );
+    assert.deepEqual(await readFile(spritePath), before);
+
+    // A file edited outside the MCP may still hold a root group literally named "Hair/variant",
+    // whose name collides with the Hair group's "variant" child path.
+    await executeFile(process.env.ASEPRITE_PATH, [
+      "--batch",
+      "--script-param", `input_path=${spritePath}`,
+      "--script-param", "group_name=Hair/variant",
+      "--script-param", "layer_name=inner",
+      "--script", CREATE_GROUPED_LAYER_SCRIPT,
+    ]);
+    before = await readFile(spritePath);
+    for (const operation of [
+      () => server.drawPixels({ input_path: spritePath, layer_name: "Hair/variant", pixels: [{ x: 0, y: 0, color: "#FF0000" }] }),
+      () => server.setLayerVisibility({ input_path: spritePath, layer_name: "Hair/variant", visible: false }),
+      () => server.deleteLayer({ input_path: spritePath, layer_name: "Hair/variant" }),
+      () => server.createLayer({ input_path: spritePath, layer_name: "child", parent_group: "Hair/variant" }),
+    ]) {
+      await assert.rejects(operation, /layer target is ambiguous: Hair\/variant/);
+    }
+    assert.deepEqual(await readFile(spritePath), before);
+  });
+});

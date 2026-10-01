@@ -64,7 +64,11 @@ const printableNameSchema = (name) => z.string({ error: `${name} must be a non-e
   .min(1, { error: `${name} must be a non-empty printable string up to 128 characters` })
   .max(128, { error: `${name} must be a non-empty printable string up to 128 characters` })
   .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: `${name} must be a non-empty printable string up to 128 characters` });
+// "/" separates group paths in layer selectors, so names written to the sprite must not contain it.
+const newLayerNameSchema = (name) => printableNameSchema(name)
+  .regex(/^[^/]+$/, { error: `${name} must not contain "/" because it separates group paths` });
 const LAYER_NAME_SCHEMA = printableNameSchema("layer_name");
+const NEW_LAYER_NAME_SCHEMA = newLayerNameSchema("layer_name");
 const OPTIONAL_LAYER_SCHEMA = LAYER_NAME_SCHEMA.optional();
 const OPTIONAL_PARENT_GROUP_SCHEMA = printableNameSchema("parent_group").optional();
 const requiredFrameIndexSchema = (name) => z.number({ error: `${name} must be a non-negative integer` })
@@ -167,18 +171,18 @@ export const CREATE_TAG_INPUT_SCHEMA = z.strictObject({
 });
 export const CREATE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
-  layer_name: LAYER_NAME_SCHEMA,
+  layer_name: NEW_LAYER_NAME_SCHEMA,
   parent_group: OPTIONAL_PARENT_GROUP_SCHEMA,
 });
 export const CREATE_GROUP_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
-  group_name: printableNameSchema("group_name"),
+  group_name: newLayerNameSchema("group_name"),
   parent_group: OPTIONAL_PARENT_GROUP_SCHEMA,
 });
 export const RENAME_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   layer_name: LAYER_NAME_SCHEMA,
-  new_name: LAYER_NAME_SCHEMA,
+  new_name: NEW_LAYER_NAME_SCHEMA,
 });
 export const DELETE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
@@ -1136,7 +1140,7 @@ export async function startServer() {
     "create_layer",
     {
       title: "Create Aseprite Layer",
-      description: "Creates a named image layer in an existing .aseprite sprite using the bundled Lua script. Omitting parent_group creates it at the root; otherwise parent_group must select an existing group by unique name or slash-separated path such as \"Character/Hair\". The name must be unique among its siblings only, so same-named variants may live in different groups. Returns the new layer_path. Does not run arbitrary Lua.",
+      description: "Creates a named image layer in an existing .aseprite sprite using the bundled Lua script. Omitting parent_group creates it at the root; otherwise parent_group must select an existing group by unique name or slash-separated path such as \"Character/Hair\". The name must not contain \"/\", which separates paths, and must be unique among its siblings only, so same-named variants may live in different groups. Returns the new layer_path. Does not run arbitrary Lua.",
       inputSchema: CREATE_LAYER_INPUT_SCHEMA,
       outputSchema: CREATE_LAYER_SUCCESS_SCHEMA,
     },
@@ -1155,7 +1159,7 @@ export async function startServer() {
     "create_group",
     {
       title: "Create Aseprite Layer Group",
-      description: "Creates a named group layer in an existing .aseprite sprite using the bundled Lua script. Omitting parent_group creates it at the root; otherwise parent_group must select an existing group by unique name or slash-separated path, which nests the new group. The name must be unique among its siblings. Returns the new group_path. Does not run arbitrary Lua.",
+      description: "Creates a named group layer in an existing .aseprite sprite using the bundled Lua script. Omitting parent_group creates it at the root; otherwise parent_group must select an existing group by unique name or slash-separated path, which nests the new group. The name must not contain \"/\", which separates paths, and must be unique among its siblings. Returns the new group_path. Does not run arbitrary Lua.",
       inputSchema: CREATE_GROUP_INPUT_SCHEMA,
       outputSchema: CREATE_GROUP_SUCCESS_SCHEMA,
     },
@@ -1174,7 +1178,7 @@ export async function startServer() {
     "rename_layer",
     {
       title: "Rename Aseprite Layer",
-      description: "Renames one layer or group, selected by unique name or slash-separated path, in an existing .aseprite sprite using the bundled Lua script. The new name must be unique among its siblings. Does not run arbitrary Lua.",
+      description: "Renames one layer or group, selected by unique name or slash-separated path, in an existing .aseprite sprite using the bundled Lua script. The new name must not contain \"/\", which separates paths, and must be unique among its siblings. Does not run arbitrary Lua.",
       inputSchema: RENAME_LAYER_INPUT_SCHEMA,
       outputSchema: RENAME_LAYER_SUCCESS_SCHEMA,
     },

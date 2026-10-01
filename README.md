@@ -177,6 +177,10 @@ with `create_layer`'s optional `parent_group`:
   A missing parent, or a parent that is not a group, is rejected.
 - Names must be unique among siblings only, so `Hair/variant_001` and
   `Face/variant_001` can coexist.
+- Because `/` separates path segments, `create_layer`, `create_group`, and
+  `rename_layer` reject new names containing `/`. Selectors and `parent_group`
+  still accept `/` as a path. If a file edited elsewhere already has a name
+  containing `/` that collides with a path, targeting it fails as ambiguous.
 - Every tool that takes `layer_name` accepts either a unique bare name or a
   slash-separated path. A bare name that matches more than one layer is
   rejected as ambiguous and the sprite is left unchanged; use the path.
