@@ -28,6 +28,10 @@ This prototype currently provides:
 - `set_layer_visibility` — show or hide one exactly matched layer or group.
 - `export_png` — export frame zero of an existing sprite to a new PNG file.
 - `export_layer` — export one layer or group to a new full-canvas transparent PNG.
+- `export_layers` — export several layers or groups in one call, one
+  full-canvas transparent PNG each.
+- `export_composite` — export one PNG of only the listed layers, such as one
+  character look, without changing the saved visibility.
 
 ## Requirements
 
@@ -218,6 +222,44 @@ Keep modular parts, such as portrait customization pieces, in one aligned
   target or frame out of range fails without creating the output.
 - The result includes `layer_path`, the full path of the layer that was
   exported.
+
+To export many parts at once, use `export_layers` with an existing output
+directory:
+
+```json
+{"input_path":"/tmp/portrait_parts.aseprite","output_dir":"/tmp/parts","layers":["eyes_01","eyes/eyes_02","hair_back/hair_01"]}
+```
+
+- Each entry follows the `export_layer` rules above and is written to
+  `output_dir` as `<entry>.png`, with `/` and `\` replaced by `__`: the example writes
+  `eyes_01.png`, `eyes__eyes_02.png`, and `hair_back__hair_01.png`.
+- Entries must be unique, at most 256, and must not map to the same file name,
+  compared case-insensitively.
+- Every entry is resolved and every output path is checked before any file is
+  written, so a missing or ambiguous layer or an existing file fails the whole
+  call without writing anything.
+- The result lists each export's `layer_name`, `layer_path`, `output_path`,
+  and `bytes`.
+
+To preview one assembled look, use `export_composite`:
+
+```json
+{"input_path":"/tmp/portrait_parts.aseprite","output_path":"/tmp/look.png","layers":["base","eyes/eyes_02","hair_front"]}
+```
+
+- Only the listed layers render, along with their parent groups. Hidden layers
+  render when listed, and visible layers that are not listed are excluded.
+  A listed group respects its children's visibility.
+- Layers stack in the sprite's own order, not the order listed, with their
+  opacity and blend modes.
+- Visibility changes are never saved, so the source keeps its state and needs
+  no restore step afterward.
+- The result includes `layer_paths`, the full path of each listed layer.
+
+Both tools accept an optional `frame_index`, which defaults to frame zero. They
+never replace an existing PNG unless `overwrite` is `true`, and even then they
+only replace regular files, never symbolic links or directories. `export_png`
+and `export_layer` never overwrite.
 
 ### Work with animation frames
 

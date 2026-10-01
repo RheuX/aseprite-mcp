@@ -17,7 +17,9 @@ const {
   validateDrawPixelsInput,
   validateDrawRectangleInput,
   validateErasePixelsInput,
+  validateExportCompositeInput,
   validateExportLayerInput,
+  validateExportLayersInput,
   validateExportPngInput,
   validateFillRegionInput,
   validateReplaceColorInput,
@@ -115,6 +117,70 @@ test("validates a layer export request with the PNG export path rules", () => {
     () => validateExportLayerInput({ input_path: testSpritePath, layer_name: "Base", output_path: "/tmp/base.png", unexpected: true }),
     /Unrecognized key: "unexpected"/,
   );
+});
+
+test("validates a batch layer export and derives one PNG per layer in output_dir", () => {
+  assert.deepEqual(
+    validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["hair_001", "hair_back/hair_01"] }),
+    {
+      inputPath: testSpritePath,
+      outputDir: "/tmp/parts",
+      exports: [
+        { layerName: "hair_001", outputPath: "/tmp/parts/hair_001.png" },
+        { layerName: "hair_back/hair_01", outputPath: "/tmp/parts/hair_back__hair_01.png" },
+      ],
+      frameIndex: 0,
+      overwrite: false,
+    },
+  );
+  assert.equal(validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["Base"], overwrite: true }).overwrite, true);
+  assert.deepEqual(
+    validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["hair\\back", "..\\..\\evil", ".."] }).exports.map(({ outputPath }) => outputPath),
+    ["/tmp/parts/hair__back.png", "/tmp/parts/..__..__evil.png", "/tmp/parts/...png"],
+  );
+  assert.throws(
+    () => validateExportLayersInput({ input_path: testSpritePath, output_dir: "parts", layers: ["Base"] }),
+    /output_dir must be an absolute path/,
+  );
+  assert.throws(
+    () => validateExportLayersInput({ input_path: "sprite.aseprite", output_dir: "/tmp/parts", layers: ["Base"] }),
+    /input_path must be an absolute path/,
+  );
+  assert.throws(
+    () => validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["Hair", "hair"] }),
+    /layers Hair and hair would both export to \/tmp\/parts\/hair.png/,
+  );
+  assert.throws(
+    () => validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["Base"], overwrite: "yes" }),
+    /overwrite must be a boolean/,
+  );
+});
+
+test("validates a composite export with the PNG export path rules", () => {
+  assert.deepEqual(
+    validateExportCompositeInput({ input_path: testSpritePath, output_path: "/tmp/look.png", layers: ["base", "eyes/eyes_01"], frame_index: 1 }),
+    { inputPath: testSpritePath, outputPath: "/tmp/look.png", layers: ["base", "eyes/eyes_01"], frameIndex: 1, overwrite: false },
+  );
+  assert.throws(
+    () => validateExportCompositeInput({ input_path: testSpritePath, output_path: "/tmp/look.jpg", layers: ["base"] }),
+    /output_path must end with .png/,
+  );
+});
+
+test("rejects empty, duplicate, oversized, and invalid layer lists for multi-layer exports", () => {
+  const validators = [
+    (layers) => validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers }),
+    (layers) => validateExportCompositeInput({ input_path: testSpritePath, output_path: "/tmp/look.png", layers }),
+  ];
+  const listError = /layers must be a non-empty array of unique layer names with at most 256 items/;
+  for (const validate of validators) {
+    for (const layers of [[], ["Base", "Base"], Array.from({ length: 257 }, (_, index) => `layer_${index}`), "Base", undefined]) {
+      assert.throws(() => validate(layers), listError);
+    }
+    for (const invalidName of ["", "A".repeat(129), "Base\u0001"]) {
+      assert.throws(() => validate([invalidName]), /each layers entry must be a non-empty printable string up to 128 characters/);
+    }
+  }
 });
 
 test("uses the create schema to reject unknown input fields", () => {
@@ -438,6 +504,8 @@ test("rejects negative, fractional, and non-numeric frame indices", () => {
     [validateFillRegionInput, { x: 1, y: 2, color: "#FF0000" }],
     [server.validateInspectSpriteInput, {}],
     [validateExportLayerInput, { layer_name: "Base", output_path: "/tmp/base.png" }],
+    [validateExportLayersInput, { layers: ["Base"], output_dir: "/tmp/parts" }],
+    [validateExportCompositeInput, { layers: ["Base"], output_path: "/tmp/look.png" }],
   ];
   for (const [validate, fields] of validators) {
     for (const frameIndex of [-1, 1.5, "1", null]) {
