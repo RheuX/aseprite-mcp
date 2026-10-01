@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -26,6 +26,8 @@ const CREATE_OFFSET_CEL_SCRIPT = join(testDirectory, "fixtures/create_offset_cel
 const CREATE_OFFCANVAS_CEL_SCRIPT = join(testDirectory, "fixtures/create_offcanvas_cel.lua");
 const CREATE_INDEXED_SPRITE_SCRIPT = join(testDirectory, "fixtures/create_indexed_sprite.lua");
 const CREATE_INDEXED_BACKGROUND_SCRIPT = join(testDirectory, "fixtures/create_indexed_background.lua");
+const CREATE_PORTRAIT_PARTS_SCRIPT = join(testDirectory, "fixtures/create_portrait_parts.lua");
+const READ_PNG_SCRIPT = join(testDirectory, "fixtures/read_png.lua");
 
 async function createGroupedLayer(groupName, layerName) {
   await executeFile(process.env.ASEPRITE_PATH, [
@@ -850,4 +852,138 @@ test("exports only frame zero from a multi-frame sprite", { skip: !runIntegratio
       await rm(pngPath, { force: true });
     }
   });
+});
+
+async function readPng(pngPath) {
+  const { stdout } = await executeFile(process.env.ASEPRITE_PATH, [
+    "--batch",
+    "--script-param", `input_path=${pngPath}`,
+    "--script", READ_PNG_SCRIPT,
+  ]);
+  const line = stdout.split(/\r?\n/).find((candidate) => candidate.startsWith("__PNG__"));
+  return JSON.parse(line.slice("__PNG__".length));
+}
+
+async function withPortraitParts(run) {
+  const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-portrait-"));
+  const spritePath = join(directory, "portrait_parts.aseprite");
+  try {
+    await executeFile(process.env.ASEPRITE_PATH, [
+      "--batch",
+      "--script-param", `output_path=${spritePath}`,
+      "--script", CREATE_PORTRAIT_PARTS_SCRIPT,
+    ]);
+    await run(spritePath, (name) => join(directory, name));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test("exports a small layer at full canvas size with its exact source coordinates", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    const sourceBefore = await readFile(spritePath);
+    const result = await server.exportLayer({ input_path: spritePath, layer_name: "eyes_01", output_path: outputPath("eyes_01.png") });
+    assert.equal(result.layerPath, "eyes/eyes_01");
+    assert.equal(result.frameIndex, 0);
+    assert.equal(result.bytes, (await stat(outputPath("eyes_01.png"))).size);
+    assert.deepEqual(await readPng(outputPath("eyes_01.png")), { width: 16, height: 16, pixels: ["5,6=#0000FFFF"] });
+    assert.deepEqual(await readFile(spritePath), sourceBefore);
+  });
+});
+
+test("exports a hidden variant without its siblings or changing source visibility", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    const sourceBefore = await readFile(spritePath);
+    const layersBefore = (await server.inspectSprite({ input_path: spritePath })).layers;
+    await server.exportLayer({ input_path: spritePath, layer_name: "eyes/eyes_02", output_path: outputPath("eyes_02.png") });
+    assert.deepEqual(await readPng(outputPath("eyes_02.png")), { width: 16, height: 16, pixels: ["9,6=#00FF00FF"] });
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath })).layers, layersBefore);
+    assert.deepEqual(await readFile(spritePath), sourceBefore);
+  });
+});
+
+test("targets same-named nested layers by path and rejects the ambiguous bare name", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    await server.exportLayer({ input_path: spritePath, layer_name: "hair_back/hair_01", output_path: outputPath("hair_back_01.png") });
+    await server.exportLayer({ input_path: spritePath, layer_name: "hair_front/hair_01", output_path: outputPath("hair_front_01.png") });
+    assert.deepEqual((await readPng(outputPath("hair_back_01.png"))).pixels, ["2,2=#FFFF00FF"]);
+    assert.deepEqual((await readPng(outputPath("hair_front_01.png"))).pixels, ["12,1=#FF0000FF", "13,1=#FF0000FF", "13,2=#FF0000FF"]);
+    await assert.rejects(
+      () => server.exportLayer({ input_path: spritePath, layer_name: "hair_01", output_path: outputPath("hair_01.png") }),
+      /layer target is ambiguous: hair_01/,
+    );
+    await assert.rejects(stat(outputPath("hair_01.png")), { code: "ENOENT" });
+  });
+});
+
+test("exports a group composited by child visibility, order, and opacity", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    await server.exportLayer({ input_path: spritePath, layer_name: "hair_front", output_path: outputPath("hair_front.png") });
+    assert.deepEqual(await readPng(outputPath("hair_front.png")), {
+      width: 16,
+      height: 16,
+      pixels: ["12,1=#00FF00FF", "13,1=#7F0080FF", "13,2=#FF0000FF"],
+    });
+  });
+});
+
+test("rejects missing layers and frames without creating an output", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    await assert.rejects(
+      () => server.exportLayer({ input_path: spritePath, layer_name: "eyes/eyes_03", output_path: outputPath("missing.png") }),
+      /layer not found: eyes\/eyes_03/,
+    );
+    await assert.rejects(
+      () => server.exportLayer({ input_path: spritePath, layer_name: "eyes_01", output_path: outputPath("missing.png"), frame_index: 1 }),
+      /frame_index out of range: 1 \(sprite has 1 frames\)/,
+    );
+    await assert.rejects(stat(outputPath("missing.png")), { code: "ENOENT" });
+
+    await server.exportLayer({ input_path: spritePath, layer_name: "eyes_01", output_path: outputPath("eyes_01.png") });
+    await assert.rejects(
+      () => server.exportLayer({ input_path: spritePath, layer_name: "eyes_02", output_path: outputPath("eyes_01.png") }),
+      /output_path already exists/,
+    );
+  });
+});
+
+test("exports a layer from a nonzero frame", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("export-layer-frame", async (spritePath) => {
+    const pngPath = join(tmpdir(), "aseprite-mcp-export-layer-frame.png");
+    try {
+      await rm(pngPath, { force: true });
+      await server.drawPixels({ input_path: spritePath, layer_name: "Art", pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+      await server.createFrame({ input_path: spritePath });
+      await server.drawPixels({ input_path: spritePath, layer_name: "Art", frame_index: 1, pixels: [{ x: 7, y: 7, color: "#00FF00" }] });
+      await server.exportLayer({ input_path: spritePath, layer_name: "Art", output_path: pngPath, frame_index: 1 });
+      assert.deepEqual(await readPng(pngPath), { width: 8, height: 8, pixels: ["7,7=#00FF00FF"] });
+    } finally {
+      await rm(pngPath, { force: true });
+    }
+  });
+});
+
+test("keeps indexed transparency for nonzero and zero transparent palette indices", { skip: !runIntegrationTests }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-indexed-export-"));
+  try {
+    const sparsePath = join(directory, "sparse.aseprite");
+    const backgroundPath = join(directory, "background.aseprite");
+    await createIndexedSprite(sparsePath);
+    await createIndexedBackground(backgroundPath);
+    const sparseBefore = await readFile(sparsePath);
+
+    await server.exportLayer({ input_path: sparsePath, layer_name: "Indexed Sparse", output_path: join(directory, "sparse.png") });
+    await server.exportLayer({ input_path: backgroundPath, layer_name: "Background", output_path: join(directory, "background.png") });
+    // The opaque index-0 "Layer 1" below covers the canvas; only the sparse layer's one pixel may export.
+    const [sparsePixel] = (await server.inspectSprite({ input_path: sparsePath })).pixels.filter((pixel) => pixel.layer === "Indexed Sparse");
+    assert.deepEqual(await readPng(join(directory, "sparse.png")), { width: 16, height: 16, pixels: [`5,5=${sparsePixel.color}`] });
+    assert.deepEqual(await readPng(join(directory, "background.png")), {
+      width: 2,
+      height: 2,
+      pixels: ["0,0=#FF0000FF", "1,0=#FF0000FF", "0,1=#FF0000FF", "1,1=#FF0000FF"],
+    });
+    assert.deepEqual(await readFile(sparsePath), sparseBefore);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

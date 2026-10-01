@@ -44,6 +44,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "draw_pixels",
       "draw_rectangle",
       "erase_pixels",
+      "export_layer",
       "export_png",
       "fill_region",
       "inspect_sprite",
@@ -110,7 +111,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assertStrictSuccessSchema(createTag.outputSchema, ["input_path", "name", "from_frame", "to_frame", "direction"]);
   assert.deepEqual(createTag.inputSchema.required.sort(), ["from_frame", "input_path", "name", "to_frame"]);
   assert.deepEqual(createTag.inputSchema.properties.direction.enum, ["forward", "reverse", "pingpong", "pingpong_reverse"]);
-  for (const toolName of ["draw_pixels", "draw_rectangle", "draw_line", "erase_pixels", "fill_region", "inspect_sprite"]) {
+  for (const toolName of ["draw_pixels", "draw_rectangle", "draw_line", "erase_pixels", "fill_region", "inspect_sprite", "export_layer"]) {
     const frameIndex = tools.find(({ name }) => name === toolName).inputSchema.properties.frame_index;
     assert.equal(frameIndex.type, "integer", `${toolName} must accept frame_index`);
     assert.equal(frameIndex.minimum, 0);
@@ -119,6 +120,9 @@ test("advertises strict schemas and structured outputs for every public tool", a
   const exportPng = tools.find(({ name }) => name === "export_png");
   assertStrictSuccessSchema(exportPng.outputSchema, ["input_path", "output_path", "bytes"]);
   assert.equal(exportPng.outputSchema.properties.bytes.type, "integer");
+  const exportLayer = tools.find(({ name }) => name === "export_layer");
+  assertStrictSuccessSchema(exportLayer.outputSchema, ["input_path", "layer_name", "layer_path", "frame_index", "output_path", "bytes"]);
+  assert.deepEqual(exportLayer.inputSchema.required.sort(), ["input_path", "layer_name", "output_path"]);
 
   const inspectSprite = tools.find(({ name }) => name === "inspect_sprite");
   assert.ok(inspectSprite.outputSchema.properties.composite_grid);

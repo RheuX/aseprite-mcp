@@ -16,6 +16,7 @@ const {
   validateDrawPixelsInput,
   validateDrawRectangleInput,
   validateErasePixelsInput,
+  validateExportLayerInput,
   validateExportPngInput,
   validateFillRegionInput,
   validateReplaceColorInput,
@@ -81,6 +82,37 @@ test("rejects unsafe PNG export paths", () => {
   assert.throws(
     () => validateExportPngInput({ input_path: testSpritePath, output_path: "/tmp/export.jpg" }),
     /output_path must end with .png/,
+  );
+});
+
+test("validates a layer export request with the PNG export path rules", () => {
+  assert.deepEqual(
+    validateExportLayerInput({ input_path: testSpritePath, layer_name: "eyes/eyes_01", output_path: "/tmp/eyes_01.png" }),
+    { inputPath: testSpritePath, outputPath: "/tmp/eyes_01.png", layerName: "eyes/eyes_01", frameIndex: 0 },
+  );
+  assert.equal(
+    validateExportLayerInput({ input_path: testSpritePath, layer_name: "Base", output_path: "/tmp/base.png", frame_index: 2 }).frameIndex,
+    2,
+  );
+  assert.throws(
+    () => validateExportLayerInput({ input_path: "sprite.aseprite", layer_name: "Base", output_path: "/tmp/base.png" }),
+    /input_path must be an absolute path/,
+  );
+  assert.throws(
+    () => validateExportLayerInput({ input_path: testSpritePath, layer_name: "Base", output_path: "base.png" }),
+    /output_path must be an absolute path/,
+  );
+  assert.throws(
+    () => validateExportLayerInput({ input_path: testSpritePath, layer_name: "Base", output_path: "/tmp/base.aseprite" }),
+    /output_path must end with .png/,
+  );
+  assert.throws(
+    () => validateExportLayerInput({ input_path: testSpritePath, output_path: "/tmp/base.png" }),
+    /layer_name must be a non-empty printable string up to 128 characters/,
+  );
+  assert.throws(
+    () => validateExportLayerInput({ input_path: testSpritePath, layer_name: "Base", output_path: "/tmp/base.png", unexpected: true }),
+    /Unrecognized key: "unexpected"/,
   );
 });
 
@@ -326,6 +358,7 @@ test("uses identical layer-name validation for drawing and layer operations", ()
     ["rename_layer new_name", (layerName) => validateRenameLayerInput({ input_path: testSpritePath, layer_name: "Existing", new_name: layerName })],
     ["delete_layer", (layerName) => validateDeleteLayerInput({ input_path: testSpritePath, layer_name: layerName })],
     ["set_layer_visibility", (layerName) => validateSetLayerVisibilityInput({ input_path: testSpritePath, layer_name: layerName, visible: true })],
+    ["export_layer", (layerName) => validateExportLayerInput({ input_path: testSpritePath, layer_name: layerName, output_path: "/tmp/layer.png" })],
   ];
   const error = /layer_name must be a non-empty printable string up to 128 characters/;
 
@@ -356,6 +389,7 @@ test("rejects negative, fractional, and non-numeric frame indices", () => {
     [validateErasePixelsInput, { pixels: [{ x: 1, y: 2 }] }],
     [validateFillRegionInput, { x: 1, y: 2, color: "#FF0000" }],
     [server.validateInspectSpriteInput, {}],
+    [validateExportLayerInput, { layer_name: "Base", output_path: "/tmp/base.png" }],
   ];
   for (const [validate, fields] of validators) {
     for (const frameIndex of [-1, 1.5, "1", null]) {
