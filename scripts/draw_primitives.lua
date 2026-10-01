@@ -9,6 +9,7 @@ if not input_path or input_path == "" then error("input_path is required") end
 if not params_json or params_json == "" then error("params_json is required") end
 
 local params = json.decode(params_json)
+local selector = dofile(app.fs.joinPath(app.fs.filePath(debug.getinfo(1, "S").source:sub(2)), "layer_selector.lua"))
 local sprite = app.open(input_path)
 if not sprite then error("could not open input_path") end
 local frame_index = tonumber(app.params.frame_index)
@@ -25,23 +26,13 @@ local function visit_layers(layers, visitor)
   end
 end
 
-local function matching_layers(name)
-  local matches = {}
-  visit_layers(sprite.layers, function(candidate)
-    if candidate.name == name then table.insert(matches, candidate) end
-  end)
-  return matches
-end
-
 local layer = nil
 if layer_name and layer_name ~= "" then
-  local matches = matching_layers(layer_name)
-  if #matches > 1 then error("layer target is ambiguous: " .. layer_name) end
-  if #matches == 1 then
-    if not matches[1].isImage then error("layer target is not an image: " .. layer_name) end
-    layer = matches[1]
-  end
+  layer = selector.find(sprite, layer_name)
+  if layer and not layer.isImage then error("layer target is not an image: " .. layer_name) end
   if not layer then
+    -- Only a bare name auto-creates a root layer; a missing path never creates one.
+    if string.find(layer_name, "/", 1, true) then error("layer not found: " .. layer_name) end
     layer = sprite:newLayer()
     layer.name = layer_name
   end

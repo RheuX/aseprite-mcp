@@ -8,6 +8,7 @@ import * as server from "../server.js";
 
 const {
   validateCreateLayerInput,
+  validateCreateGroupInput,
   validateCreateFrameInput,
   validateCreateTagInput,
   validateCreateSpriteInput,
@@ -324,6 +325,38 @@ test("validates strict layer operation inputs", () => {
     visible: false,
   });
   assert.deepEqual(visibility, { inputPath: testSpritePath, layerName: "Base", visible: false });
+
+  assert.deepEqual(
+    validateCreateLayerInput({ input_path: testSpritePath, layer_name: "hair_001", parent_group: "Character/Hair" }),
+    { inputPath: testSpritePath, layerName: "hair_001", parentGroup: "Character/Hair" },
+  );
+  assert.deepEqual(
+    validateCreateGroupInput({ input_path: testSpritePath, group_name: "Hair" }),
+    { inputPath: testSpritePath, groupName: "Hair" },
+  );
+  assert.deepEqual(
+    validateCreateGroupInput({ input_path: testSpritePath, group_name: "Hair", parent_group: "Character" }),
+    { inputPath: testSpritePath, groupName: "Hair", parentGroup: "Character" },
+  );
+});
+
+test("validates group and parent names like layer names", () => {
+  for (const invalidName of ["", "A".repeat(129), "Hair\u0001", "Hair\u0085"]) {
+    assert.throws(
+      () => validateCreateGroupInput({ input_path: testSpritePath, group_name: invalidName }),
+      /group_name must be a non-empty printable string up to 128 characters/,
+    );
+    assert.throws(
+      () => validateCreateGroupInput({ input_path: testSpritePath, group_name: "Hair", parent_group: invalidName }),
+      /parent_group must be a non-empty printable string up to 128 characters/,
+    );
+    assert.throws(
+      () => validateCreateLayerInput({ input_path: testSpritePath, layer_name: "hair_001", parent_group: invalidName }),
+      /parent_group must be a non-empty printable string up to 128 characters/,
+    );
+  }
+  assert.throws(() => validateCreateGroupInput({ input_path: testSpritePath, layer_name: "Hair" }));
+  assert.throws(() => validateCreateGroupInput({ input_path: "relative.aseprite", group_name: "Hair" }), /input_path must be an absolute path/);
 });
 
 test("rejects malformed, incomplete, and unknown layer operation inputs", () => {

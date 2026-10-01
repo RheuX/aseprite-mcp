@@ -21,10 +21,11 @@ This prototype currently provides:
 - `create_frame` — append an empty frame, or a copy of an existing frame.
 - `set_frame_duration` — set how long one frame is displayed, in milliseconds.
 - `create_tag` — name an inclusive frame range as an animation tag with a playback direction.
-- `create_layer` — add a named image layer to an existing sprite.
-- `rename_layer` — rename one exactly matched layer.
-- `delete_layer` — delete one exactly matched layer.
-- `set_layer_visibility` — show or hide one exactly matched layer.
+- `create_layer` — add a named image layer to an existing sprite, optionally inside a group.
+- `create_group` — add a named group layer, optionally nested inside another group.
+- `rename_layer` — rename one exactly matched layer or group.
+- `delete_layer` — delete one exactly matched layer or group.
+- `set_layer_visibility` — show or hide one exactly matched layer or group.
 - `export_png` — export frame zero of an existing sprite to a new PNG file.
 - `export_layer` — export one layer or group to a new full-canvas transparent PNG.
 
@@ -151,9 +152,37 @@ Compact drawing primitives accept only integer pixel coordinates and
 pixels and rejects coordinates outside the sprite. `layer_name` is optional:
 when omitted, the tool uses the first image layer in the sprite's layer-tree
 order; when supplied,
-it targets that image layer or creates it when it does not yet exist.
+it targets that image layer by unique name or slash-separated path, or creates
+a root layer when an unmatched bare name is given. An unmatched path such as
+`Hair/hair_404` is rejected instead of creating a layer.
 `erase_pixels` rejects background-layer targets because background layers
 cannot represent transparent pixels.
+
+### Organize layers into groups
+
+Modular character files can group variants by component instead of keeping a
+flat layer list. Create groups with `create_group` and place layers in them
+with `create_layer`'s optional `parent_group`:
+
+```json
+{"input_path":"/tmp/character.aseprite","group_name":"Hair"}
+```
+
+```json
+{"input_path":"/tmp/character.aseprite","layer_name":"hair_001","parent_group":"Hair"}
+```
+
+- `parent_group` selects an existing group by unique name or slash-separated
+  path such as `Character/Hair`; `create_group` accepts it too, for nesting.
+  A missing parent, or a parent that is not a group, is rejected.
+- Names must be unique among siblings only, so `Hair/variant_001` and
+  `Face/variant_001` can coexist.
+- Every tool that takes `layer_name` accepts either a unique bare name or a
+  slash-separated path. A bare name that matches more than one layer is
+  rejected as ambiguous and the sprite is left unchanged; use the path.
+- `inspect_sprite` reports each layer's `type` (`image` or `group`), `path`,
+  and `parent` (the parent group's path, or `null` at the root), and each
+  pixel's `layerPath`.
 
 ### Export modular layers and groups
 

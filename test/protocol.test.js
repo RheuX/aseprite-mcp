@@ -36,6 +36,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
     tools.map(({ name }) => name).sort(),
     [
       "create_frame",
+      "create_group",
       "create_layer",
       "create_sprite",
       "create_tag",
@@ -133,6 +134,9 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.equal(inspectSprite.outputSchema.properties.tags.items.additionalProperties, false);
   assert.deepEqual(inspectSprite.outputSchema.properties.tags.items.properties.direction.enum, ["forward", "reverse", "pingpong", "pingpong_reverse"]);
   assert.ok(inspectSprite.outputSchema.properties.layers.items.properties.hasCel);
+  assert.equal(inspectSprite.outputSchema.properties.layers.items.properties.path.type, "string");
+  assert.deepEqual(inspectSprite.outputSchema.properties.layers.items.properties.parent.type, ["string", "null"]);
+  assert.equal(inspectSprite.outputSchema.properties.pixels.items.properties.layerPath.type, "string");
 
   const replaceColor = tools.find(({ name }) => name === "replace_color");
   assertStrictSuccessSchema(replaceColor.outputSchema, ["input_path", "pixel_count", "layer_name"]);
@@ -140,7 +144,16 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.equal(replaceColor.inputSchema.properties.to_color.pattern, "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$");
 
   const createLayer = tools.find(({ name }) => name === "create_layer");
-  assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name"]);
+  assertStrictSuccessSchema(createLayer.outputSchema, ["input_path", "layer_name", "parent_group", "layer_path"]);
+  assert.deepEqual(createLayer.outputSchema.properties.parent_group.type, ["string", "null"]);
+
+  const createGroup = tools.find(({ name }) => name === "create_group");
+  assertStrictSuccessSchema(createGroup.outputSchema, ["input_path", "group_name", "parent_group", "group_path"]);
+  assert.deepEqual(createGroup.inputSchema.required.sort(), ["group_name", "input_path"]);
+  assert.deepEqual(
+    createGroup.inputSchema.properties.parent_group,
+    createLayer.inputSchema.properties.parent_group,
+  );
 
   const renameLayer = tools.find(({ name }) => name === "rename_layer");
   assertStrictSuccessSchema(renameLayer.outputSchema, ["input_path", "layer_name", "new_name"]);

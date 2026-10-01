@@ -123,18 +123,23 @@ local function color_summary(sprite)
   return result
 end
 
-local function visit_layers(layers, ancestor_visible, visitor)
+-- Paths are slash-separated from the root, so same-named layers in different groups stay distinct.
+local function visit_layers(layers, parent_path, ancestor_visible, visitor)
   for _, layer in ipairs(layers) do
+    local path = parent_path and (parent_path .. "/" .. layer.name) or layer.name
     local is_visible = ancestor_visible and layer.isVisible
-    visitor(layer, is_visible)
-    if layer.isGroup then visit_layers(layer.layers, is_visible, visitor) end
+    visitor(layer, path, parent_path, is_visible)
+    if layer.isGroup then visit_layers(layer.layers, path, is_visible, visitor) end
   end
 end
 
 local layers = {}
-visit_layers(sprite.layers, true, function(layer)
+visit_layers(sprite.layers, nil, true, function(layer, path, parent_path)
   table.insert(layers, {
     name = layer.name,
+    path = path,
+    -- json.encode drops nil fields; the server reports a missing parent as null for root layers.
+    parent = parent_path,
     type = layer_type(layer),
     visible = layer.isVisible,
     hasCel = layer.isImage and layer:cel(frame_number) ~= nil,
@@ -169,7 +174,7 @@ end
 
 local pixels = {}
 local pixels_truncated = false
-visit_layers(sprite.layers, true, function(layer, is_visible)
+visit_layers(sprite.layers, nil, true, function(layer, path, _, is_visible)
   if layer.isImage and is_visible and not pixels_truncated then
     local cel = layer:cel(frame_number)
     if cel then
@@ -185,6 +190,7 @@ visit_layers(sprite.layers, true, function(layer, is_visible)
             end
             table.insert(pixels, {
               layer = layer.name,
+              layerPath = path,
               x = x + cel.position.x,
               y = y + cel.position.y,
               color = string.format("#%02X%02X%02X%02X", color.red, color.green, color.blue, color.alpha),

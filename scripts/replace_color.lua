@@ -18,6 +18,7 @@ local function parse_color(value)
   return Color{ r=tonumber(red, 16), g=tonumber(green, 16), b=tonumber(blue, 16), a=tonumber(alpha, 16) }
 end
 
+local selector = dofile(app.fs.joinPath(app.fs.filePath(debug.getinfo(1, "S").source:sub(2)), "layer_selector.lua"))
 local sprite = app.open(input_path)
 if not sprite then error("could not open input_path") end
 if sprite.colorMode ~= ColorMode.RGB then error("replace_color supports RGB sprites only") end
@@ -31,11 +32,7 @@ end
 
 local targets = {}
 if layer_name and layer_name ~= "" then
-  visit_layers(sprite.layers, function(layer)
-    if layer.name == layer_name then table.insert(targets, layer) end
-  end)
-  if #targets == 0 then error("layer not found: " .. layer_name) end
-  if #targets > 1 then error("layer target is ambiguous: " .. layer_name) end
+  targets[1] = selector.require(sprite, layer_name)
   if not targets[1].isImage then error("layer is not an image layer: " .. layer_name) end
 else
   visit_layers(sprite.layers, function(layer)
