@@ -510,14 +510,18 @@ export function validateExportLayerInput(input) {
   return { ...validateExportPngInput(paths), layerName, frameIndex };
 }
 
-// Each part is written as <selector>.png with "/" replaced by "__", so "hair_back/hair_01"
-// becomes hair_back__hair_01.png. Names are compared case-insensitively because macOS and
-// Windows file systems usually are.
+// Each part is written as <selector>.png with "/" and "\" replaced by "__", so "hair_back/hair_01"
+// becomes hair_back__hair_01.png and no name acts as a path separator on Windows. Names are
+// compared case-insensitively because macOS and Windows file systems usually are.
 export function validateExportLayersInput(input) {
   const { output_dir: outputDir, layers, frame_index: frameIndex = 0, overwrite = false, input_path } = parseToolInput(EXPORT_LAYERS_INPUT_SCHEMA, input);
   if (!isAbsolute(outputDir)) throw new Error("output_dir must be an absolute path");
   const resolvedOutputDir = resolve(outputDir);
-  const exports = layers.map((layerName) => ({ layerName, outputPath: resolve(resolvedOutputDir, `${layerName.replaceAll("/", "__")}.png`) }));
+  const exports = layers.map((layerName) => ({ layerName, outputPath: resolve(resolvedOutputDir, `${layerName.replaceAll(/[/\\]/g, "__")}.png`) }));
+  for (const { layerName, outputPath } of exports) {
+    // Catches anything the replacement cannot, such as a Windows drive prefix like "C:part".
+    if (dirname(outputPath) !== resolvedOutputDir) throw new Error(`layer ${layerName} would export outside output_dir`);
+  }
   const seen = new Map();
   for (const { layerName, outputPath } of exports) {
     const key = outputPath.toLowerCase();
@@ -1481,7 +1485,7 @@ export async function startServer() {
     "export_layers",
     {
       title: "Export Aseprite Layers as PNGs",
-      description: "Exports several layers or groups of an existing .aseprite sprite in one call, each to its own transparent PNG at the sprite's full canvas size so the parts stack at the same origin. Each entry in layers is a unique layer name or a slash-separated path and follows export_layer's rules: hidden targets still render, every other layer is excluded. Each part is written to output_dir as <entry>.png with \"/\" replaced by \"__\", so \"hair_back/hair_01\" becomes hair_back__hair_01.png. Every target is resolved before any file is written. Omitting frame_index exports frame zero. Existing files are only replaced when overwrite is true. Does not modify the source sprite. Does not run arbitrary Lua.",
+      description: "Exports several layers or groups of an existing .aseprite sprite in one call, each to its own transparent PNG at the sprite's full canvas size so the parts stack at the same origin. Each entry in layers is a unique layer name or a slash-separated path and follows export_layer's rules: hidden targets still render, every other layer is excluded. Each part is written to output_dir as <entry>.png with \"/\" and backslashes replaced by \"__\", so \"hair_back/hair_01\" becomes hair_back__hair_01.png. Every target is resolved before any file is written. Omitting frame_index exports frame zero. Existing files are only replaced when overwrite is true. Does not modify the source sprite. Does not run arbitrary Lua.",
       inputSchema: EXPORT_LAYERS_INPUT_SCHEMA,
       outputSchema: EXPORT_LAYERS_SUCCESS_SCHEMA,
     },

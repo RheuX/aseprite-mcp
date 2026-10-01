@@ -231,7 +231,7 @@ directory:
 ```
 
 - Each entry follows the `export_layer` rules above and is written to
-  `output_dir` as `<entry>.png`, with `/` replaced by `__`: the example writes
+  `output_dir` as `<entry>.png`, with `/` and `\` replaced by `__`: the example writes
   `eyes_01.png`, `eyes__eyes_02.png`, and `hair_back__hair_01.png`.
 - Entries must be unique, at most 256, and must not map to the same file name,
   compared case-insensitively.

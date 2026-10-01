@@ -134,6 +134,10 @@ test("validates a batch layer export and derives one PNG per layer in output_dir
     },
   );
   assert.equal(validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["Base"], overwrite: true }).overwrite, true);
+  assert.deepEqual(
+    validateExportLayersInput({ input_path: testSpritePath, output_dir: "/tmp/parts", layers: ["hair\\back", "..\\..\\evil", ".."] }).exports.map(({ outputPath }) => outputPath),
+    ["/tmp/parts/hair__back.png", "/tmp/parts/..__..__evil.png", "/tmp/parts/...png"],
+  );
   assert.throws(
     () => validateExportLayersInput({ input_path: testSpritePath, output_dir: "parts", layers: ["Base"] }),
     /output_dir must be an absolute path/,
