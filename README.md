@@ -26,6 +26,7 @@ This prototype currently provides:
 - `delete_layer` — delete one exactly matched layer.
 - `set_layer_visibility` — show or hide one exactly matched layer.
 - `export_png` — export frame zero of an existing sprite to a new PNG file.
+- `export_layer` — export one layer or group to a new full-canvas transparent PNG.
 
 ## Requirements
 
@@ -102,7 +103,7 @@ available to every local Claude Code project.
 
 ## Verify a client connection
 
-In either client, confirm all thirteen tools are available, then run this chain
+In either client, confirm all seventeen tools are available, then run this chain
 with an absolute, writable temporary path:
 
 1. `create_sprite` with `width: 16`, `height: 16`, and
@@ -153,6 +154,37 @@ order; when supplied,
 it targets that image layer or creates it when it does not yet exist.
 `erase_pixels` rejects background-layer targets because background layers
 cannot represent transparent pixels.
+
+### Export modular layers and groups
+
+Keep modular parts, such as portrait customization pieces, in one aligned
+`.aseprite` source and export each part with `export_layer`:
+
+```json
+{"input_path":"/tmp/portrait_parts.aseprite","layer_name":"hair_front/hair_01","output_path":"/tmp/hair_front_01.png"}
+```
+
+- Every export keeps the sprite's full width and height, and each pixel stays
+  at its source coordinates. Exported parts stack directly at `(0, 0)`.
+- `layer_name` is either a layer's exact name, when that name is unique, or its
+  slash-separated path from the root. With `hair_back/hair_01` and
+  `hair_front/hair_01` in the same file, the bare name `hair_01` fails as
+  ambiguous and the path selects one.
+- The target and its parent groups are rendered even when hidden, so hidden
+  alternates such as `eyes/eyes_02` can be exported. Every other layer is
+  excluded.
+- A group target is composited from its own children, respecting their
+  visibility, order, opacity, and blend modes.
+- The PNG is RGBA. Indexed sprites are rendered through their palette, and the
+  transparent palette index becomes alpha.
+- `frame_index` is optional and defaults to frame zero.
+- The source sprite is never saved; visibility changes exist only during the
+  export.
+- Output paths follow the `export_png` rules: absolute, ending in `.png`, in a
+  writable directory, and not already existing. A missing target, ambiguous
+  target or frame out of range fails without creating the output.
+- The result includes `layer_path`, the full path of the layer that was
+  exported.
 
 ### Work with animation frames
 

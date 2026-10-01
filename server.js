@@ -36,6 +36,7 @@ const REPLACE_COLOR_SCRIPT = resolve(projectDirectory, "scripts/replace_color.lu
 const CREATE_FRAME_SCRIPT = resolve(projectDirectory, "scripts/create_frame.lua");
 const SET_FRAME_DURATION_SCRIPT = resolve(projectDirectory, "scripts/set_frame_duration.lua");
 const CREATE_TAG_SCRIPT = resolve(projectDirectory, "scripts/create_tag.lua");
+const EXPORT_LAYER_SCRIPT = resolve(projectDirectory, "scripts/export_layer.lua");
 const MAX_DIMENSION = 16384;
 const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
@@ -49,6 +50,7 @@ const REPLACE_COLOR_RESULT_PREFIX = "__ASEPRITE_MCP_REPLACE_COLOR_RESULT__";
 const CREATE_FRAME_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_FRAME__";
 const SET_FRAME_DURATION_RESULT_PREFIX = "__ASEPRITE_MCP_SET_FRAME_DURATION__";
 const CREATE_TAG_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_TAG__";
+const EXPORT_LAYER_RESULT_PREFIX = "__ASEPRITE_MCP_EXPORT_LAYER__";
 const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .min(1, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
@@ -93,6 +95,12 @@ export const INSPECT_SPRITE_INPUT_SCHEMA = z.strictObject({
 export const EXPORT_PNG_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   output_path: z.string(),
+});
+export const EXPORT_LAYER_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  layer_name: LAYER_NAME_SCHEMA,
+  output_path: z.string(),
+  frame_index: OPTIONAL_FRAME_INDEX_SCHEMA,
 });
 export const DRAW_RECTANGLE_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
@@ -283,6 +291,15 @@ const EXPORT_PNG_SUCCESS_SCHEMA = z.strictObject({
   output_path: z.string(),
   bytes: z.number().int().positive(),
 });
+const EXPORT_LAYER_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layer_name: z.string(),
+  layer_path: z.string(),
+  frame_index: z.number().int().nonnegative(),
+  output_path: z.string(),
+  bytes: z.number().int().positive(),
+});
 
 function parseToolInput(schema, input) {
   const result = schema.safeParse(input);
@@ -418,6 +435,11 @@ export function validateExportPngInput(input) {
     throw new Error("output_path must end with .png");
   }
   return { inputPath: resolvedInputPath, outputPath: resolvedOutputPath };
+}
+
+export function validateExportLayerInput(input) {
+  const { layer_name: layerName, frame_index: frameIndex = 0, ...paths } = parseToolInput(EXPORT_LAYER_INPUT_SCHEMA, input);
+  return { ...validateExportPngInput(paths), layerName, frameIndex };
 }
 
 function validateLayerOperationInput(schema, input) {
@@ -893,8 +915,7 @@ export async function inspectSprite(input) {
   return parseInspectResult(result.stdout);
 }
 
-export async function exportPng(input) {
-  const { inputPath, outputPath } = validateExportPngInput(input);
+async function assertPngExportTargets(inputPath, outputPath) {
   const outputDirectory = dirname(outputPath);
   await assertExistingReadableSprite(inputPath);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
@@ -909,15 +930,9 @@ export async function exportPng(input) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  try {
-    await executeFile(ASEPRITE_EXECUTABLE, ["--batch", inputPath, "--frame-range", "0,0", "--save-as", outputPath], {
-      cwd: projectDirectory,
-      maxBuffer: 1024 * 1024,
-      timeout: 30_000,
-    });
-  } catch (error) {
-    throw new Error(commandFailure(error));
-  }
+}
+
+async function exportedPngBytes(outputPath) {
   let outputInfo;
   try {
     outputInfo = await lstat(outputPath);
@@ -927,7 +942,53 @@ export async function exportPng(input) {
   if (!outputInfo.isFile() || outputInfo.isSymbolicLink() || outputInfo.size === 0) {
     throw new Error(`Aseprite output is not a non-empty regular file: ${outputPath}`);
   }
-  return { inputPath, outputPath, bytes: outputInfo.size };
+  return outputInfo.size;
+}
+
+export async function exportPng(input) {
+  const { inputPath, outputPath } = validateExportPngInput(input);
+  await assertPngExportTargets(inputPath, outputPath);
+  try {
+    await executeFile(ASEPRITE_EXECUTABLE, ["--batch", inputPath, "--frame-range", "0,0", "--save-as", outputPath], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  return { inputPath, outputPath, bytes: await exportedPngBytes(outputPath) };
+}
+
+export async function exportLayer(input) {
+  const { inputPath, outputPath, layerName, frameIndex } = validateExportLayerInput(input);
+  await assertPngExportTargets(inputPath, outputPath);
+  await access(EXPORT_LAYER_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${EXPORT_LAYER_SCRIPT}`);
+  });
+  let result;
+  try {
+    result = await executeFile(ASEPRITE_EXECUTABLE, [
+      "--batch",
+      "--script-param", `input_path=${inputPath}`,
+      "--script-param", `layer_name=${layerName}`,
+      "--script-param", `output_path=${outputPath}`,
+      "--script-param", `frame_index=${frameIndex}`,
+      "--script", EXPORT_LAYER_SCRIPT,
+    ], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  const line = result.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(EXPORT_LAYER_RESULT_PREFIX));
+  if (!line) {
+    throw new Error(`Aseprite layer export did not return the exported layer path.\nstdout:\n${result.stdout.trim() || "(no stdout)"}`);
+  }
+  const bytes = await exportedPngBytes(outputPath);
+  return { inputPath, layerName, layerPath: line.slice(EXPORT_LAYER_RESULT_PREFIX.length), frameIndex, outputPath, bytes };
 }
 
 export async function startServer() {
@@ -1191,6 +1252,25 @@ export async function startServer() {
       try {
         const result = await exportPng(input);
         const structuredContent = { ok: true, input_path: result.inputPath, output_path: result.outputPath, bytes: result.bytes };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_layer",
+    {
+      title: "Export Aseprite Layer as PNG",
+      description: "Exports one layer or group of an existing .aseprite sprite to a new transparent PNG at the sprite's full canvas size, so separately exported parts stack at the same origin. layer_name is either a unique layer name or a slash-separated path from the root such as \"eyes/eyes_01\". The target and its parent groups are rendered even if hidden; every other layer is excluded, and a group target respects its children's visibility, order, opacity, and blend modes. Omitting frame_index exports frame zero. Does not modify the source sprite or overwrite an existing output path. Does not run arbitrary Lua.",
+      inputSchema: EXPORT_LAYER_INPUT_SCHEMA,
+      outputSchema: EXPORT_LAYER_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await exportLayer(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName, layer_path: result.layerPath, frame_index: result.frameIndex, output_path: result.outputPath, bytes: result.bytes };
         return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
