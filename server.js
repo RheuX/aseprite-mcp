@@ -1323,7 +1323,7 @@ export async function startServer() {
     "move_layer",
     {
       title: "Move Aseprite Layer",
-      description: "Moves one layer or group, selected by unique name or slash-separated path, into an existing group in an existing .aseprite sprite using the bundled Lua script. parent_group selects the target group by unique name or slash-separated path; omitting it moves the layer to the root. The moved layer lands on top of the target's children and keeps its cels, visibility, opacity, and blend mode. Its name must be unique among its new siblings, and a group cannot move into itself or its descendants. Returns the new layer_path. Does not run arbitrary Lua.",
+      description: "Moves one layer or group, selected by unique name or slash-separated path, into an existing group in an existing .aseprite sprite using the bundled Lua script. parent_group selects the target group by unique name or slash-separated path; omitting it moves the layer to the root. The moved layer lands on top of the target's children (a layer already in the target is left in place and the file is not rewritten) and keeps its cels, visibility, opacity, and blend mode. Its name must be unique among its new siblings, and a group cannot move into itself or its descendants. Returns the new layer_path. Does not run arbitrary Lua.",
       inputSchema: MOVE_LAYER_INPUT_SCHEMA,
       outputSchema: MOVE_LAYER_SUCCESS_SCHEMA,
     },

@@ -49,8 +49,14 @@ elseif operation == "move" then
       ancestor = ancestor.parent
     end
   end
-  if layer.parent ~= parent then require_unique_sibling_name(parent, layer.name) end
-  -- Aseprite places a reparented layer on top of its new parent's children.
+  -- Assigning Layer.parent always restacks the layer on top of that parent, so a layer that is
+  -- already there is left in place and the file is not rewritten.
+  if layer.parent == parent then
+    print("__ASEPRITE_MCP_LAYER_PATH__" .. selector.path(sprite, layer))
+    sprite:close()
+    return
+  end
+  require_unique_sibling_name(parent, layer.name)
   layer.parent = parent
   print("__ASEPRITE_MCP_LAYER_PATH__" .. selector.path(sprite, layer))
 elseif operation == "rename" then

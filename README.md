@@ -181,6 +181,7 @@ with `create_layer`'s optional `parent_group`:
   `{"input_path":"/tmp/character.aseprite","layer_name":"hair_002","parent_group":"Hair"}`.
   Omit `parent_group` to move it to the root. The layer lands on top of the
   target's children and keeps its cels, visibility, opacity, and blend mode.
+  A layer already in the target stays where it is, and the file is left unchanged.
   A group cannot move into itself or its descendants.
 - `parent_group` selects an existing group by unique name or slash-separated
   path such as `Character/Hair`; `create_group` accepts it too, for nesting.
