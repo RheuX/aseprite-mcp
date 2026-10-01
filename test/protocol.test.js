@@ -51,6 +51,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
       "export_png",
       "fill_region",
       "inspect_sprite",
+      "move_layer",
       "rename_layer",
       "replace_color",
       "set_frame_duration",
@@ -175,6 +176,12 @@ test("advertises strict schemas and structured outputs for every public tool", a
     createGroup.inputSchema.properties.parent_group,
     createLayer.inputSchema.properties.parent_group,
   );
+
+  const moveLayer = tools.find(({ name }) => name === "move_layer");
+  assertStrictSuccessSchema(moveLayer.outputSchema, ["input_path", "layer_name", "parent_group", "layer_path"]);
+  assert.deepEqual(moveLayer.outputSchema.properties.parent_group.type, ["string", "null"]);
+  assert.deepEqual(moveLayer.inputSchema.required.sort(), ["input_path", "layer_name"]);
+  assert.deepEqual(moveLayer.inputSchema.properties.parent_group, createLayer.inputSchema.properties.parent_group);
 
   const renameLayer = tools.find(({ name }) => name === "rename_layer");
   assertStrictSuccessSchema(renameLayer.outputSchema, ["input_path", "layer_name", "new_name"]);

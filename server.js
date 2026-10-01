@@ -202,6 +202,11 @@ export const CREATE_GROUP_INPUT_SCHEMA = z.strictObject({
   group_name: newLayerNameSchema("group_name"),
   parent_group: OPTIONAL_PARENT_GROUP_SCHEMA,
 });
+export const MOVE_LAYER_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  layer_name: LAYER_NAME_SCHEMA,
+  parent_group: OPTIONAL_PARENT_GROUP_SCHEMA,
+});
 export const RENAME_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   layer_name: LAYER_NAME_SCHEMA,
@@ -314,6 +319,13 @@ const CREATE_GROUP_SUCCESS_SCHEMA = z.strictObject({
   group_name: z.string(),
   parent_group: z.string().nullable(),
   group_path: z.string(),
+});
+const MOVE_LAYER_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layer_name: z.string(),
+  parent_group: z.string().nullable(),
+  layer_path: z.string(),
 });
 const RENAME_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
@@ -564,6 +576,10 @@ export function validateCreateGroupInput(input) {
   const { group_name: groupName, ...rest } = parseToolInput(CREATE_GROUP_INPUT_SCHEMA, input);
   const { layerName, ...validated } = validateLayerOperationInput(CREATE_LAYER_INPUT_SCHEMA, { ...rest, layer_name: groupName });
   return { ...validated, groupName: layerName };
+}
+
+export function validateMoveLayerInput(input) {
+  return validateLayerOperationInput(MOVE_LAYER_INPUT_SCHEMA, input);
 }
 
 export function validateRenameLayerInput(input) {
@@ -981,6 +997,11 @@ export async function createGroup(input) {
   return { ...result, groupName: layerName, parentGroup: input.parent_group ?? null, groupPath: parseLayerPath(stdout) };
 }
 
+export async function moveLayer(input) {
+  const { stdout, ...result } = await manageLayer(input, "move", validateMoveLayerInput);
+  return { ...result, parentGroup: input.parent_group ?? null, layerPath: parseLayerPath(stdout) };
+}
+
 export async function renameLayer(input) {
   const { stdout, ...result } = await manageLayer(input, "rename", validateRenameLayerInput);
   return result;
@@ -1291,6 +1312,25 @@ export async function startServer() {
       try {
         const result = await createGroup(input);
         const structuredContent = { ok: true, input_path: result.inputPath, group_name: result.groupName, parent_group: result.parentGroup, group_path: result.groupPath };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "move_layer",
+    {
+      title: "Move Aseprite Layer",
+      description: "Moves one layer or group, selected by unique name or slash-separated path, into an existing group in an existing .aseprite sprite using the bundled Lua script. parent_group selects the target group by unique name or slash-separated path; omitting it moves the layer to the root. The moved layer lands on top of the target's children (a layer already in the target is left in place and the file is not rewritten) and keeps its cels, visibility, opacity, and blend mode. Its name must be unique among its new siblings, and a group cannot move into itself or its descendants. Returns the new layer_path. Does not run arbitrary Lua.",
+      inputSchema: MOVE_LAYER_INPUT_SCHEMA,
+      outputSchema: MOVE_LAYER_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await moveLayer(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName, parent_group: result.parentGroup, layer_path: result.layerPath };
         return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);

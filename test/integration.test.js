@@ -1174,6 +1174,106 @@ test("allows same-named layers in different groups and targets them only by path
   });
 });
 
+test("moves existing layers between groups and the root, preserving pixels and visibility", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.drawPixels({ input_path: spritePath, layer_name: "Layer 1", pixels: [{ x: 1, y: 2, color: "#FF0000" }] });
+    await server.createLayer({ input_path: spritePath, layer_name: "hidden" });
+    await server.drawPixels({ input_path: spritePath, layer_name: "hidden", pixels: [{ x: 3, y: 3, color: "#00FF00" }] });
+    await server.setLayerVisibility({ input_path: spritePath, layer_name: "hidden", visible: false });
+    await server.createGroup({ input_path: spritePath, group_name: "Character" });
+    await server.createGroup({ input_path: spritePath, group_name: "Hair", parent_group: "Character" });
+
+    assert.deepEqual(
+      await server.moveLayer({ input_path: spritePath, layer_name: "Layer 1", parent_group: "Character/Hair" }),
+      { inputPath: spritePath, layerName: "Layer 1", parentGroup: "Character/Hair", layerPath: "Character/Hair/Layer 1" },
+    );
+    assert.deepEqual(
+      await server.moveLayer({ input_path: spritePath, layer_name: "hidden", parent_group: "Hair" }),
+      { inputPath: spritePath, layerName: "hidden", parentGroup: "Hair", layerPath: "Character/Hair/hidden" },
+    );
+    let inspected = await server.inspectSprite({ input_path: spritePath });
+    assert.deepEqual(
+      inspected.layers.map(({ path, parent, visible }) => ({ path, parent, visible })),
+      [
+        { path: "Character", parent: null, visible: true },
+        { path: "Character/Hair", parent: "Character", visible: true },
+        { path: "Character/Hair/Layer 1", parent: "Character/Hair", visible: true },
+        { path: "Character/Hair/hidden", parent: "Character/Hair", visible: false },
+      ],
+    );
+    assert.deepEqual(
+      inspected.pixels.map(({ layerPath, x, y, color }) => ({ layerPath, x, y, color })),
+      [{ layerPath: "Character/Hair/Layer 1", x: 1, y: 2, color: "#FF0000FF" }],
+    );
+
+    assert.deepEqual(
+      await server.moveLayer({ input_path: spritePath, layer_name: "Character/Hair/hidden" }),
+      { inputPath: spritePath, layerName: "Character/Hair/hidden", parentGroup: null, layerPath: "hidden" },
+    );
+    await server.setLayerVisibility({ input_path: spritePath, layer_name: "hidden", visible: true });
+    inspected = await server.inspectSprite({ input_path: spritePath });
+    assert.equal(inspected.layers.at(-1).path, "hidden");
+    assert.deepEqual(
+      inspected.pixels.find(({ layerPath }) => layerPath === "hidden"),
+      { color: "#00FF00FF", layer: "hidden", layerPath: "hidden", x: 3, y: 3 },
+    );
+  });
+});
+
+test("leaves the stack and file untouched when a layer is already in the target parent", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.createGroup({ input_path: spritePath, group_name: "Hair" });
+    await server.createLayer({ input_path: spritePath, layer_name: "hair_001", parent_group: "Hair" });
+    await server.createLayer({ input_path: spritePath, layer_name: "hair_002", parent_group: "Hair" });
+    await server.drawPixels({ input_path: spritePath, layer_name: "Layer 1", pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+    const before = await readFile(spritePath);
+
+    assert.deepEqual(
+      await server.moveLayer({ input_path: spritePath, layer_name: "Hair/hair_001", parent_group: "Hair" }),
+      { inputPath: spritePath, layerName: "Hair/hair_001", parentGroup: "Hair", layerPath: "Hair/hair_001" },
+    );
+    assert.deepEqual(
+      await server.moveLayer({ input_path: spritePath, layer_name: "Layer 1" }),
+      { inputPath: spritePath, layerName: "Layer 1", parentGroup: null, layerPath: "Layer 1" },
+    );
+    assert.deepEqual(await readFile(spritePath), before);
+    assert.deepEqual(
+      (await server.inspectSprite({ input_path: spritePath })).layers.map((layer) => layer.path),
+      ["Layer 1", "Hair", "Hair/hair_001", "Hair/hair_002"],
+    );
+  });
+});
+
+test("rejects invalid layer moves without saving", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.createGroup({ input_path: spritePath, group_name: "Character" });
+    await server.createGroup({ input_path: spritePath, group_name: "Hair", parent_group: "Character" });
+    await server.createLayer({ input_path: spritePath, layer_name: "Layer 1", parent_group: "Character" });
+    const before = await readFile(spritePath);
+    await assert.rejects(
+      () => server.moveLayer({ input_path: spritePath, layer_name: "Character", parent_group: "Character" }),
+      /cannot move a group into itself or its descendants: Character/,
+    );
+    await assert.rejects(
+      () => server.moveLayer({ input_path: spritePath, layer_name: "Character", parent_group: "Character/Hair" }),
+      /cannot move a group into itself or its descendants: Character/,
+    );
+    await assert.rejects(
+      () => server.moveLayer({ input_path: spritePath, layer_name: "Character/Layer 1" }),
+      /layer already exists: Layer 1/,
+    );
+    await assert.rejects(
+      () => server.moveLayer({ input_path: spritePath, layer_name: "Hair", parent_group: "Character/Layer 1" }),
+      /parent_group is not a group: Character\/Layer 1/,
+    );
+    await assert.rejects(
+      () => server.moveLayer({ input_path: spritePath, layer_name: "Missing", parent_group: "Character" }),
+      /layer not found: Missing/,
+    );
+    assert.deepEqual(await readFile(spritePath), before);
+  });
+});
+
 test("rejects missing or non-group parents and unmatched drawing paths without saving", { skip: !runIntegrationTests }, async () => {
   await withGroupSprite(async (spritePath) => {
     await server.createGroup({ input_path: spritePath, group_name: "Hair" });
