@@ -988,6 +988,104 @@ test("keeps indexed transparency for nonzero and zero transparent palette indice
   }
 });
 
+test("batch-exports full-canvas parts at their source positions, including hidden ones", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    const sourceBefore = await readFile(spritePath);
+    const result = await server.exportLayers({
+      input_path: spritePath,
+      output_dir: dirname(outputPath("x")),
+      layers: ["eyes_01", "eyes/eyes_02", "hair_back/hair_01", "hair_front"],
+    });
+    assert.deepEqual(result.exports.map(({ layerName, layerPath, outputPath: path }) => [layerName, layerPath, path]), [
+      ["eyes_01", "eyes/eyes_01", outputPath("eyes_01.png")],
+      ["eyes/eyes_02", "eyes/eyes_02", outputPath("eyes__eyes_02.png")],
+      ["hair_back/hair_01", "hair_back/hair_01", outputPath("hair_back__hair_01.png")],
+      ["hair_front", "hair_front", outputPath("hair_front.png")],
+    ]);
+    for (const entry of result.exports) assert.equal(entry.bytes, (await stat(entry.outputPath)).size);
+    assert.deepEqual(await readPng(outputPath("eyes_01.png")), { width: 16, height: 16, pixels: ["5,6=#0000FFFF"] });
+    assert.deepEqual(await readPng(outputPath("eyes__eyes_02.png")), { width: 16, height: 16, pixels: ["9,6=#00FF00FF"] });
+    assert.deepEqual(await readPng(outputPath("hair_back__hair_01.png")), { width: 16, height: 16, pixels: ["2,2=#FFFF00FF"] });
+    assert.deepEqual((await readPng(outputPath("hair_front.png"))).pixels, ["12,1=#00FF00FF", "13,1=#7F0080FF", "13,2=#FF0000FF"]);
+    assert.deepEqual(await readFile(spritePath), sourceBefore);
+  });
+});
+
+test("batch export resolves every layer before writing and only overwrites when asked", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    const outputDir = dirname(outputPath("x"));
+    await assert.rejects(
+      () => server.exportLayers({ input_path: spritePath, output_dir: outputDir, layers: ["eyes_01", "eyes/eyes_03"] }),
+      /layer not found: eyes\/eyes_03/,
+    );
+    await assert.rejects(
+      () => server.exportLayers({ input_path: spritePath, output_dir: outputDir, layers: ["eyes_01", "hair_01"] }),
+      /layer target is ambiguous: hair_01/,
+    );
+    await assert.rejects(stat(outputPath("eyes_01.png")), { code: "ENOENT" });
+
+    await server.exportLayers({ input_path: spritePath, output_dir: outputDir, layers: ["eyes_01"] });
+    await assert.rejects(
+      () => server.exportLayers({ input_path: spritePath, output_dir: outputDir, layers: ["eyes_02", "eyes_01"] }),
+      /output_path already exists/,
+    );
+    await assert.rejects(stat(outputPath("eyes_02.png")), { code: "ENOENT" });
+
+    await server.drawPixels({ input_path: spritePath, layer_name: "eyes/eyes_01", pixels: [{ x: 6, y: 6, color: "#0000FF" }] });
+    await server.exportLayers({ input_path: spritePath, output_dir: outputDir, layers: ["eyes_01", "eyes_02"], overwrite: true });
+    assert.deepEqual((await readPng(outputPath("eyes_01.png"))).pixels, ["5,6=#0000FFFF", "6,6=#0000FFFF"]);
+    assert.deepEqual((await readPng(outputPath("eyes_02.png"))).pixels, ["9,6=#00FF00FF"]);
+  });
+});
+
+test("exports a composite of only the listed layers without saving visibility changes", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    const sourceBefore = await readFile(spritePath);
+    const layersBefore = (await server.inspectSprite({ input_path: spritePath })).layers;
+    const result = await server.exportComposite({
+      input_path: spritePath,
+      output_path: outputPath("look.png"),
+      layers: ["base", "eyes/eyes_02", "hair_back/hair_01"],
+    });
+    assert.deepEqual(result.layerPaths, ["base", "eyes/eyes_02", "hair_back/hair_01"]);
+    assert.equal(result.bytes, (await stat(outputPath("look.png"))).size);
+    // eyes_01 is visible in the source but not listed, so it is excluded; hidden eyes_02 is listed, so it renders.
+    assert.deepEqual(await readPng(outputPath("look.png")), {
+      width: 16,
+      height: 16,
+      pixels: ["0,0=#FFFFFFFF", "2,2=#FFFF00FF", "9,6=#00FF00FF", "15,15=#FFFFFFFF"],
+    });
+    assert.deepEqual((await server.inspectSprite({ input_path: spritePath })).layers, layersBefore);
+    assert.deepEqual(await readFile(spritePath), sourceBefore);
+  });
+});
+
+test("composite export stacks in sprite order and respects a listed group's child visibility", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    await server.exportComposite({ input_path: spritePath, output_path: outputPath("hair.png"), layers: ["hair_front", "hair_back/hair_01"] });
+    assert.deepEqual((await readPng(outputPath("hair.png"))).pixels, ["12,1=#00FF00FF", "13,1=#7F0080FF", "2,2=#FFFF00FF", "13,2=#FF0000FF"]);
+  });
+});
+
+test("composite export rejects bad layers and only overwrites when asked", { skip: !runIntegrationTests }, async () => {
+  await withPortraitParts(async (spritePath, outputPath) => {
+    await assert.rejects(
+      () => server.exportComposite({ input_path: spritePath, output_path: outputPath("look.png"), layers: ["base", "nose_001"] }),
+      /layer not found: nose_001/,
+    );
+    await assert.rejects(stat(outputPath("look.png")), { code: "ENOENT" });
+
+    await server.exportComposite({ input_path: spritePath, output_path: outputPath("look.png"), layers: ["eyes_01"] });
+    await assert.rejects(
+      () => server.exportComposite({ input_path: spritePath, output_path: outputPath("look.png"), layers: ["eyes_02"] }),
+      /output_path already exists/,
+    );
+    assert.deepEqual((await readPng(outputPath("look.png"))).pixels, ["5,6=#0000FFFF"]);
+    await server.exportComposite({ input_path: spritePath, output_path: outputPath("look.png"), layers: ["eyes_02"], overwrite: true });
+    assert.deepEqual((await readPng(outputPath("look.png"))).pixels, ["9,6=#00FF00FF"]);
+  });
+});
+
 async function withGroupSprite(run) {
   const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-groups-"));
   try {

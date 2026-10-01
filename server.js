@@ -37,9 +37,11 @@ const CREATE_FRAME_SCRIPT = resolve(projectDirectory, "scripts/create_frame.lua"
 const SET_FRAME_DURATION_SCRIPT = resolve(projectDirectory, "scripts/set_frame_duration.lua");
 const CREATE_TAG_SCRIPT = resolve(projectDirectory, "scripts/create_tag.lua");
 const EXPORT_LAYER_SCRIPT = resolve(projectDirectory, "scripts/export_layer.lua");
+const EXPORT_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/export_layers.lua");
 const MAX_DIMENSION = 16384;
 const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
+const MAX_EXPORT_LAYERS = 256;
 // .aseprite stores frame durations as an unsigned 16-bit millisecond value.
 const MAX_FRAME_DURATION_MS = 65535;
 const TAG_DIRECTIONS = ["forward", "reverse", "pingpong", "pingpong_reverse"];
@@ -51,6 +53,7 @@ const CREATE_FRAME_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_FRAME__";
 const SET_FRAME_DURATION_RESULT_PREFIX = "__ASEPRITE_MCP_SET_FRAME_DURATION__";
 const CREATE_TAG_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_TAG__";
 const EXPORT_LAYER_RESULT_PREFIX = "__ASEPRITE_MCP_EXPORT_LAYER__";
+const EXPORT_LAYERS_RESULT_PREFIX = "__ASEPRITE_MCP_EXPORT_LAYERS__";
 const LAYER_PATH_RESULT_PREFIX = "__ASEPRITE_MCP_LAYER_PATH__";
 const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
@@ -76,6 +79,12 @@ const requiredFrameIndexSchema = (name) => z.number({ error: `${name} must be a 
   .min(0, { error: `${name} must be a non-negative integer` });
 const frameIndexSchema = (name) => requiredFrameIndexSchema(name).optional();
 const OPTIONAL_FRAME_INDEX_SCHEMA = frameIndexSchema("frame_index");
+const LAYER_LIST_ERROR = `layers must be a non-empty array of unique layer names with at most ${MAX_EXPORT_LAYERS} items`;
+const LAYER_LIST_SCHEMA = z.array(printableNameSchema("each layers entry"), { error: LAYER_LIST_ERROR })
+  .min(1, { error: LAYER_LIST_ERROR })
+  .max(MAX_EXPORT_LAYERS, { error: LAYER_LIST_ERROR })
+  .refine((layers) => new Set(layers).size === layers.length, { error: LAYER_LIST_ERROR });
+const OVERWRITE_SCHEMA = z.boolean({ error: "overwrite must be a boolean" }).optional();
 const TAG_DIRECTION_SCHEMA = z.enum(TAG_DIRECTIONS, { error: `direction must be one of ${TAG_DIRECTIONS.join(", ")}` });
 
 export const CREATE_SPRITE_INPUT_SCHEMA = z.strictObject({
@@ -107,6 +116,20 @@ export const EXPORT_LAYER_INPUT_SCHEMA = z.strictObject({
   layer_name: LAYER_NAME_SCHEMA,
   output_path: z.string(),
   frame_index: OPTIONAL_FRAME_INDEX_SCHEMA,
+});
+export const EXPORT_LAYERS_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  output_dir: z.string(),
+  layers: LAYER_LIST_SCHEMA,
+  frame_index: OPTIONAL_FRAME_INDEX_SCHEMA,
+  overwrite: OVERWRITE_SCHEMA,
+});
+export const EXPORT_COMPOSITE_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  output_path: z.string(),
+  layers: LAYER_LIST_SCHEMA,
+  frame_index: OPTIONAL_FRAME_INDEX_SCHEMA,
+  overwrite: OVERWRITE_SCHEMA,
 });
 export const DRAW_RECTANGLE_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
@@ -324,6 +347,27 @@ const EXPORT_LAYER_SUCCESS_SCHEMA = z.strictObject({
   output_path: z.string(),
   bytes: z.number().int().positive(),
 });
+const EXPORT_LAYERS_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  output_dir: z.string(),
+  frame_index: z.number().int().nonnegative(),
+  exports: z.array(z.strictObject({
+    layer_name: z.string(),
+    layer_path: z.string(),
+    output_path: z.string(),
+    bytes: z.number().int().positive(),
+  })),
+});
+const EXPORT_COMPOSITE_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  layers: z.array(z.string()),
+  layer_paths: z.array(z.string()),
+  frame_index: z.number().int().nonnegative(),
+  output_path: z.string(),
+  bytes: z.number().int().positive(),
+});
 
 function parseToolInput(schema, input) {
   const result = schema.safeParse(input);
@@ -464,6 +508,29 @@ export function validateExportPngInput(input) {
 export function validateExportLayerInput(input) {
   const { layer_name: layerName, frame_index: frameIndex = 0, ...paths } = parseToolInput(EXPORT_LAYER_INPUT_SCHEMA, input);
   return { ...validateExportPngInput(paths), layerName, frameIndex };
+}
+
+// Each part is written as <selector>.png with "/" replaced by "__", so "hair_back/hair_01"
+// becomes hair_back__hair_01.png. Names are compared case-insensitively because macOS and
+// Windows file systems usually are.
+export function validateExportLayersInput(input) {
+  const { output_dir: outputDir, layers, frame_index: frameIndex = 0, overwrite = false, input_path } = parseToolInput(EXPORT_LAYERS_INPUT_SCHEMA, input);
+  if (!isAbsolute(outputDir)) throw new Error("output_dir must be an absolute path");
+  const resolvedOutputDir = resolve(outputDir);
+  const exports = layers.map((layerName) => ({ layerName, outputPath: resolve(resolvedOutputDir, `${layerName.replaceAll("/", "__")}.png`) }));
+  const seen = new Map();
+  for (const { layerName, outputPath } of exports) {
+    const key = outputPath.toLowerCase();
+    if (seen.has(key)) throw new Error(`layers ${seen.get(key)} and ${layerName} would both export to ${outputPath}`);
+    seen.set(key, layerName);
+  }
+  const { inputPath } = validateExportPngInput({ input_path, output_path: exports[0].outputPath });
+  return { inputPath, outputDir: resolvedOutputDir, exports, frameIndex, overwrite };
+}
+
+export function validateExportCompositeInput(input) {
+  const { layers, frame_index: frameIndex = 0, overwrite = false, ...paths } = parseToolInput(EXPORT_COMPOSITE_INPUT_SCHEMA, input);
+  return { ...validateExportPngInput(paths), layers, frameIndex, overwrite };
 }
 
 function validateLayerOperationInput(schema, input) {
@@ -975,7 +1042,7 @@ export async function inspectSprite(input) {
   return parseInspectResult(result.stdout);
 }
 
-async function assertPngExportTargets(inputPath, outputPath) {
+async function assertPngExportTargets(inputPath, outputPath, overwrite = false) {
   const outputDirectory = dirname(outputPath);
   await assertExistingReadableSprite(inputPath);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
@@ -984,11 +1051,16 @@ async function assertPngExportTargets(inputPath, outputPath) {
   await access(outputDirectory, constants.W_OK).catch(() => {
     throw new Error(`Output directory is not writable: ${outputDirectory}`);
   });
+  let existing;
   try {
-    await lstat(outputPath);
-    throw new Error(`output_path already exists: ${outputPath}`);
+    existing = await lstat(outputPath);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+    return;
+  }
+  if (!overwrite) throw new Error(`output_path already exists: ${outputPath}`);
+  if (!existing.isFile() || existing.isSymbolicLink()) {
+    throw new Error(`output_path exists and is not a regular, non-symbolic-link file: ${outputPath}`);
   }
 }
 
@@ -1049,6 +1121,54 @@ export async function exportLayer(input) {
   }
   const bytes = await exportedPngBytes(outputPath);
   return { inputPath, layerName, layerPath: line.slice(EXPORT_LAYER_RESULT_PREFIX.length), frameIndex, outputPath, bytes };
+}
+
+// Renders each job's selected layers to its own PNG in one Aseprite run and returns, per job,
+// the full paths of the layers it resolved.
+async function runLayerExportJobs(inputPath, jobs, frameIndex, overwrite) {
+  for (const { output_path: outputPath } of jobs) await assertPngExportTargets(inputPath, outputPath, overwrite);
+  await access(EXPORT_LAYERS_SCRIPT, constants.R_OK).catch(() => {
+    throw new Error(`Bundled Lua script is unavailable: ${EXPORT_LAYERS_SCRIPT}`);
+  });
+  let result;
+  try {
+    result = await executeFile(ASEPRITE_EXECUTABLE, [
+      "--batch",
+      "--script-param", `input_path=${inputPath}`,
+      "--script-param", `jobs_json=${JSON.stringify(jobs)}`,
+      "--script-param", `frame_index=${frameIndex}`,
+      "--script", EXPORT_LAYERS_SCRIPT,
+    ], {
+      cwd: projectDirectory,
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    throw new Error(commandFailure(error));
+  }
+  const line = result.stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(EXPORT_LAYERS_RESULT_PREFIX));
+  const layerPaths = line && JSON.parse(line.slice(EXPORT_LAYERS_RESULT_PREFIX.length));
+  if (!Array.isArray(layerPaths) || layerPaths.length !== jobs.length) {
+    throw new Error(`Aseprite layer export did not return the exported layer paths.\nstdout:\n${result.stdout.trim() || "(no stdout)"}`);
+  }
+  return layerPaths;
+}
+
+export async function exportLayers(input) {
+  const { inputPath, outputDir, exports, frameIndex, overwrite } = validateExportLayersInput(input);
+  const jobs = exports.map(({ layerName, outputPath }) => ({ layers: [layerName], output_path: outputPath }));
+  const layerPaths = await runLayerExportJobs(inputPath, jobs, frameIndex, overwrite);
+  const results = [];
+  for (const [index, { layerName, outputPath }] of exports.entries()) {
+    results.push({ layerName, layerPath: layerPaths[index][0], outputPath, bytes: await exportedPngBytes(outputPath) });
+  }
+  return { inputPath, outputDir, frameIndex, exports: results };
+}
+
+export async function exportComposite(input) {
+  const { inputPath, outputPath, layers, frameIndex, overwrite } = validateExportCompositeInput(input);
+  const [layerPaths] = await runLayerExportJobs(inputPath, [{ layers, output_path: outputPath }], frameIndex, overwrite);
+  return { inputPath, layers, layerPaths, frameIndex, outputPath, bytes: await exportedPngBytes(outputPath) };
 }
 
 export async function startServer() {
@@ -1350,6 +1470,50 @@ export async function startServer() {
       try {
         const result = await exportLayer(input);
         const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName, layer_path: result.layerPath, frame_index: result.frameIndex, output_path: result.outputPath, bytes: result.bytes };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_layers",
+    {
+      title: "Export Aseprite Layers as PNGs",
+      description: "Exports several layers or groups of an existing .aseprite sprite in one call, each to its own transparent PNG at the sprite's full canvas size so the parts stack at the same origin. Each entry in layers is a unique layer name or a slash-separated path and follows export_layer's rules: hidden targets still render, every other layer is excluded. Each part is written to output_dir as <entry>.png with \"/\" replaced by \"__\", so \"hair_back/hair_01\" becomes hair_back__hair_01.png. Every target is resolved before any file is written. Omitting frame_index exports frame zero. Existing files are only replaced when overwrite is true. Does not modify the source sprite. Does not run arbitrary Lua.",
+      inputSchema: EXPORT_LAYERS_INPUT_SCHEMA,
+      outputSchema: EXPORT_LAYERS_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await exportLayers(input);
+        const structuredContent = {
+          ok: true,
+          input_path: result.inputPath,
+          output_dir: result.outputDir,
+          frame_index: result.frameIndex,
+          exports: result.exports.map((entry) => ({ layer_name: entry.layerName, layer_path: entry.layerPath, output_path: entry.outputPath, bytes: entry.bytes })),
+        };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_composite",
+    {
+      title: "Export Aseprite Layer Composite as PNG",
+      description: "Exports one transparent PNG at the sprite's full canvas size that composites only the listed layers or groups, such as one chosen look of a modular character. Each entry in layers is a unique layer name or a slash-separated path. Listed layers and their parent groups render even if hidden, a listed group respects its children's visibility, and every other layer is excluded. Layers stack in the sprite's own order, not the order listed, with their opacity and blend modes. Visibility changes are never saved to the source sprite, so no restore step is needed. Omitting frame_index exports frame zero. An existing output_path is only replaced when overwrite is true. Does not run arbitrary Lua.",
+      inputSchema: EXPORT_COMPOSITE_INPUT_SCHEMA,
+      outputSchema: EXPORT_COMPOSITE_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await exportComposite(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, layers: result.layers, layer_paths: result.layerPaths, frame_index: result.frameIndex, output_path: result.outputPath, bytes: result.bytes };
         return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
