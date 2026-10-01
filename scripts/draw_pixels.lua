@@ -7,6 +7,7 @@ if not input_path or input_path == "" then error("input_path is required") end
 if not pixels_json or pixels_json == "" then error("pixels_json is required") end
 
 local pixels = json.decode(pixels_json)
+local selector = dofile(app.fs.joinPath(app.fs.filePath(debug.getinfo(1, "S").source:sub(2)), "layer_selector.lua"))
 local sprite = app.open(input_path)
 if not sprite then error("could not open input_path") end
 local frame_index = tonumber(app.params.frame_index)
@@ -18,13 +19,11 @@ local frame_number = frame_index + 1
 
 local layer = nil
 if layer_name and layer_name ~= "" then
-  for _, candidate in ipairs(sprite.layers) do
-    if candidate.name == layer_name and candidate.isImage then
-      layer = candidate
-      break
-    end
-  end
+  layer = selector.find(sprite, layer_name)
+  if layer and not layer.isImage then error("layer target is not an image: " .. layer_name) end
   if not layer then
+    -- Only a bare name auto-creates a root layer; a missing path never creates one.
+    if string.find(layer_name, "/", 1, true) then error("layer not found: " .. layer_name) end
     layer = sprite:newLayer()
     layer.name = layer_name
   end

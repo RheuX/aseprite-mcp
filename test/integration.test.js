@@ -987,3 +987,164 @@ test("keeps indexed transparency for nonzero and zero transparent palette indice
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+async function withGroupSprite(run) {
+  const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-groups-"));
+  try {
+    const spritePath = join(directory, "character.aseprite");
+    await server.createSprite({ width: 8, height: 8, output_path: spritePath });
+    await run(spritePath);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test("creates groups, nested groups, and parented layers and reports the hierarchy", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    assert.deepEqual(
+      await server.createGroup({ input_path: spritePath, group_name: "Character" }),
+      { inputPath: spritePath, groupName: "Character", parentGroup: null, groupPath: "Character" },
+    );
+    assert.deepEqual(
+      await server.createGroup({ input_path: spritePath, group_name: "Hair", parent_group: "Character" }),
+      { inputPath: spritePath, groupName: "Hair", parentGroup: "Character", groupPath: "Character/Hair" },
+    );
+    assert.deepEqual(
+      await server.createLayer({ input_path: spritePath, layer_name: "hair_001", parent_group: "Character/Hair" }),
+      { inputPath: spritePath, layerName: "hair_001", parentGroup: "Character/Hair", layerPath: "Character/Hair/hair_001" },
+    );
+    assert.deepEqual(
+      await server.createLayer({ input_path: spritePath, layer_name: "Loose" }),
+      { inputPath: spritePath, layerName: "Loose", parentGroup: null, layerPath: "Loose" },
+    );
+
+    const { layers } = await server.inspectSprite({ input_path: spritePath });
+    assert.deepEqual(
+      layers.map(({ name, path, parent, type }) => ({ name, path, parent, type })),
+      [
+        { name: "Layer 1", path: "Layer 1", parent: null, type: "image" },
+        { name: "Character", path: "Character", parent: null, type: "group" },
+        { name: "Hair", path: "Character/Hair", parent: "Character", type: "group" },
+        { name: "hair_001", path: "Character/Hair/hair_001", parent: "Character/Hair", type: "image" },
+        { name: "Loose", path: "Loose", parent: null, type: "image" },
+      ],
+    );
+  });
+});
+
+test("allows same-named layers in different groups and targets them only by path", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.createGroup({ input_path: spritePath, group_name: "Hair" });
+    await server.createGroup({ input_path: spritePath, group_name: "Face" });
+    await server.createLayer({ input_path: spritePath, layer_name: "variant_001", parent_group: "Hair" });
+    await server.createLayer({ input_path: spritePath, layer_name: "variant_001", parent_group: "Face" });
+    await assert.rejects(
+      () => server.createLayer({ input_path: spritePath, layer_name: "variant_001", parent_group: "Hair" }),
+      /layer already exists: Hair\/variant_001/,
+    );
+
+    const before = await readFile(spritePath);
+    for (const operation of [
+      () => server.drawPixels({ input_path: spritePath, layer_name: "variant_001", pixels: [{ x: 0, y: 0, color: "#FF0000" }] }),
+      () => server.drawRectangle({ input_path: spritePath, layer_name: "variant_001", x: 0, y: 0, width: 1, height: 1, color: "#FF0000" }),
+      () => server.replaceColor({ input_path: spritePath, layer_name: "variant_001", from_color: "#FF0000", to_color: "#00FF00" }),
+      () => server.setLayerVisibility({ input_path: spritePath, layer_name: "variant_001", visible: false }),
+      () => server.renameLayer({ input_path: spritePath, layer_name: "variant_001", new_name: "renamed" }),
+      () => server.deleteLayer({ input_path: spritePath, layer_name: "variant_001" }),
+    ]) {
+      await assert.rejects(operation, /layer target is ambiguous: variant_001/);
+    }
+    assert.deepEqual(await readFile(spritePath), before);
+
+    await server.drawPixels({ input_path: spritePath, layer_name: "Hair/variant_001", pixels: [{ x: 1, y: 1, color: "#FF0000" }] });
+    await server.drawRectangle({ input_path: spritePath, layer_name: "Face/variant_001", x: 2, y: 2, width: 1, height: 1, color: "#0000FF" });
+    await server.setLayerVisibility({ input_path: spritePath, layer_name: "Face/variant_001", visible: false });
+    const inspected = await server.inspectSprite({ input_path: spritePath });
+    assert.deepEqual(
+      inspected.pixels.map(({ layer, layerPath, x, y, color }) => ({ layer, layerPath, x, y, color })),
+      [{ layer: "variant_001", layerPath: "Hair/variant_001", x: 1, y: 1, color: "#FF0000FF" }],
+    );
+    assert.equal(inspected.layers.find((layer) => layer.path === "Face/variant_001").visible, false);
+    assert.equal(inspected.layers.find((layer) => layer.path === "Hair/variant_001").visible, true);
+
+    await server.renameLayer({ input_path: spritePath, layer_name: "Face/variant_001", new_name: "eyes_001" });
+    await server.deleteLayer({ input_path: spritePath, layer_name: "Hair/variant_001" });
+    assert.deepEqual(
+      (await server.inspectSprite({ input_path: spritePath })).layers.map((layer) => layer.path),
+      ["Layer 1", "Hair", "Face", "Face/eyes_001"],
+    );
+  });
+});
+
+test("rejects missing or non-group parents and unmatched drawing paths without saving", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.createGroup({ input_path: spritePath, group_name: "Hair" });
+    const before = await readFile(spritePath);
+    await assert.rejects(
+      () => server.createLayer({ input_path: spritePath, layer_name: "hair_001", parent_group: "Missing" }),
+      /layer not found: Missing/,
+    );
+    await assert.rejects(
+      () => server.createGroup({ input_path: spritePath, group_name: "Inner", parent_group: "Layer 1" }),
+      /parent_group is not a group: Layer 1/,
+    );
+    await assert.rejects(
+      () => server.createGroup({ input_path: spritePath, group_name: "Hair" }),
+      /layer already exists: Hair/,
+    );
+    await assert.rejects(
+      () => server.drawPixels({ input_path: spritePath, layer_name: "Hair/hair_404", pixels: [{ x: 0, y: 0, color: "#FF0000" }] }),
+      /layer not found: Hair\/hair_404/,
+    );
+    await assert.rejects(
+      () => server.fillRegion({ input_path: spritePath, layer_name: "Hair/hair_404", x: 0, y: 0, color: "#FF0000" }),
+      /layer not found: Hair\/hair_404/,
+    );
+    await assert.rejects(
+      () => server.drawPixels({ input_path: spritePath, layer_name: "Hair", pixels: [{ x: 0, y: 0, color: "#FF0000" }] }),
+      /layer target is not an image: Hair/,
+    );
+    assert.deepEqual(await readFile(spritePath), before);
+  });
+});
+
+test("rejects names containing the path separator and refuses colliding paths in existing files", { skip: !runIntegrationTests }, async () => {
+  await withGroupSprite(async (spritePath) => {
+    await server.createGroup({ input_path: spritePath, group_name: "Hair" });
+    await server.createLayer({ input_path: spritePath, layer_name: "variant", parent_group: "Hair" });
+    let before = await readFile(spritePath);
+    await assert.rejects(
+      () => server.createLayer({ input_path: spritePath, layer_name: "Hair/variant" }),
+      /layer_name must not contain "\/"/,
+    );
+    await assert.rejects(
+      () => server.createGroup({ input_path: spritePath, group_name: "Hair/variant" }),
+      /group_name must not contain "\/"/,
+    );
+    await assert.rejects(
+      () => server.renameLayer({ input_path: spritePath, layer_name: "Layer 1", new_name: "Hair/variant" }),
+      /must not contain "\/"/,
+    );
+    assert.deepEqual(await readFile(spritePath), before);
+
+    // A file edited outside the MCP may still hold a root group literally named "Hair/variant",
+    // whose name collides with the Hair group's "variant" child path.
+    await executeFile(process.env.ASEPRITE_PATH, [
+      "--batch",
+      "--script-param", `input_path=${spritePath}`,
+      "--script-param", "group_name=Hair/variant",
+      "--script-param", "layer_name=inner",
+      "--script", CREATE_GROUPED_LAYER_SCRIPT,
+    ]);
+    before = await readFile(spritePath);
+    for (const operation of [
+      () => server.drawPixels({ input_path: spritePath, layer_name: "Hair/variant", pixels: [{ x: 0, y: 0, color: "#FF0000" }] }),
+      () => server.setLayerVisibility({ input_path: spritePath, layer_name: "Hair/variant", visible: false }),
+      () => server.deleteLayer({ input_path: spritePath, layer_name: "Hair/variant" }),
+      () => server.createLayer({ input_path: spritePath, layer_name: "child", parent_group: "Hair/variant" }),
+    ]) {
+      await assert.rejects(operation, /layer target is ambiguous: Hair\/variant/);
+    }
+    assert.deepEqual(await readFile(spritePath), before);
+  });
+});

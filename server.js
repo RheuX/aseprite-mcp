@@ -51,6 +51,7 @@ const CREATE_FRAME_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_FRAME__";
 const SET_FRAME_DURATION_RESULT_PREFIX = "__ASEPRITE_MCP_SET_FRAME_DURATION__";
 const CREATE_TAG_RESULT_PREFIX = "__ASEPRITE_MCP_CREATE_TAG__";
 const EXPORT_LAYER_RESULT_PREFIX = "__ASEPRITE_MCP_EXPORT_LAYER__";
+const LAYER_PATH_RESULT_PREFIX = "__ASEPRITE_MCP_LAYER_PATH__";
 const dimensionSchema = (name) => z.number({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .int({ error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
   .min(1, { error: `${name} must be an integer between 1 and ${MAX_DIMENSION}` })
@@ -63,8 +64,13 @@ const printableNameSchema = (name) => z.string({ error: `${name} must be a non-e
   .min(1, { error: `${name} must be a non-empty printable string up to 128 characters` })
   .max(128, { error: `${name} must be a non-empty printable string up to 128 characters` })
   .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: `${name} must be a non-empty printable string up to 128 characters` });
+// "/" separates group paths in layer selectors, so names written to the sprite must not contain it.
+const newLayerNameSchema = (name) => printableNameSchema(name)
+  .regex(/^[^/]+$/, { error: `${name} must not contain "/" because it separates group paths` });
 const LAYER_NAME_SCHEMA = printableNameSchema("layer_name");
+const NEW_LAYER_NAME_SCHEMA = newLayerNameSchema("layer_name");
 const OPTIONAL_LAYER_SCHEMA = LAYER_NAME_SCHEMA.optional();
+const OPTIONAL_PARENT_GROUP_SCHEMA = printableNameSchema("parent_group").optional();
 const requiredFrameIndexSchema = (name) => z.number({ error: `${name} must be a non-negative integer` })
   .int({ error: `${name} must be a non-negative integer` })
   .min(0, { error: `${name} must be a non-negative integer` });
@@ -165,12 +171,18 @@ export const CREATE_TAG_INPUT_SCHEMA = z.strictObject({
 });
 export const CREATE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
-  layer_name: LAYER_NAME_SCHEMA,
+  layer_name: NEW_LAYER_NAME_SCHEMA,
+  parent_group: OPTIONAL_PARENT_GROUP_SCHEMA,
+});
+export const CREATE_GROUP_INPUT_SCHEMA = z.strictObject({
+  input_path: z.string(),
+  group_name: newLayerNameSchema("group_name"),
+  parent_group: OPTIONAL_PARENT_GROUP_SCHEMA,
 });
 export const RENAME_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   layer_name: LAYER_NAME_SCHEMA,
-  new_name: LAYER_NAME_SCHEMA,
+  new_name: NEW_LAYER_NAME_SCHEMA,
 });
 export const DELETE_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
@@ -222,12 +234,15 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   })),
   layers: z.array(z.strictObject({
     name: z.string(),
+    path: z.string(),
+    parent: z.string().nullable(),
     type: z.string(),
     visible: z.boolean(),
     hasCel: z.boolean(),
   })),
   pixels: z.array(z.strictObject({
     layer: z.string(),
+    layerPath: z.string(),
     x: z.number().int(),
     y: z.number().int(),
     color: z.string().regex(HEX_COLOR),
@@ -267,6 +282,15 @@ const CREATE_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
   input_path: z.string(),
   layer_name: z.string(),
+  parent_group: z.string().nullable(),
+  layer_path: z.string(),
+});
+const CREATE_GROUP_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  group_name: z.string(),
+  parent_group: z.string().nullable(),
+  group_path: z.string(),
 });
 const RENAME_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
@@ -444,7 +468,7 @@ export function validateExportLayerInput(input) {
 
 function validateLayerOperationInput(schema, input) {
   const parsed = parseToolInput(schema, input);
-  const { input_path: inputPath, layer_name: layerName, new_name: newName, visible } = parsed;
+  const { input_path: inputPath, layer_name: layerName, new_name: newName, visible, parent_group: parentGroup } = parsed;
   if (!isAbsolute(inputPath)) {
     throw new Error("input_path must be an absolute path");
   }
@@ -452,11 +476,23 @@ function validateLayerOperationInput(schema, input) {
   if (extname(resolvedInputPath).toLowerCase() !== ".aseprite") {
     throw new Error("input_path must end with .aseprite");
   }
-  return { inputPath: resolvedInputPath, layerName, ...(newName === undefined ? {} : { newName }), ...(visible === undefined ? {} : { visible }) };
+  return {
+    inputPath: resolvedInputPath,
+    layerName,
+    ...(newName === undefined ? {} : { newName }),
+    ...(visible === undefined ? {} : { visible }),
+    ...(parentGroup === undefined ? {} : { parentGroup }),
+  };
 }
 
 export function validateCreateLayerInput(input) {
   return validateLayerOperationInput(CREATE_LAYER_INPUT_SCHEMA, input);
+}
+
+export function validateCreateGroupInput(input) {
+  const { group_name: groupName, ...rest } = parseToolInput(CREATE_GROUP_INPUT_SCHEMA, input);
+  const { layerName, ...validated } = validateLayerOperationInput(CREATE_LAYER_INPUT_SCHEMA, { ...rest, layer_name: groupName });
+  return { ...validated, groupName: layerName };
 }
 
 export function validateRenameLayerInput(input) {
@@ -818,7 +854,7 @@ export async function createTag(input) {
 }
 
 async function manageLayer(input, operation, validateInput) {
-  const { inputPath, layerName, newName, visible } = validateInput(input);
+  const { inputPath, layerName, newName, visible, parentGroup } = validateInput(input);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
     throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
   });
@@ -834,10 +870,12 @@ async function manageLayer(input, operation, validateInput) {
     "--script-param", `layer_name=${layerName}`,
     "--script-param", `new_name=${newName ?? ""}`,
     "--script-param", `visible=${visible === undefined ? "" : String(visible)}`,
+    "--script-param", `parent_group=${parentGroup ?? ""}`,
     "--script", MANAGE_LAYERS_SCRIPT,
   ];
+  let result;
   try {
-    await executeFile(ASEPRITE_EXECUTABLE, args, {
+    result = await executeFile(ASEPRITE_EXECUTABLE, args, {
       cwd: projectDirectory,
       maxBuffer: 1024 * 1024,
       timeout: 30_000,
@@ -847,23 +885,44 @@ async function manageLayer(input, operation, validateInput) {
   }
   await assertExistingWritableSprite(inputPath);
   await verifyAsepriteReadable(inputPath);
-  return { inputPath, layerName, ...(newName === undefined ? {} : { newName }), ...(visible === undefined ? {} : { visible }) };
+  return { inputPath, layerName, ...(newName === undefined ? {} : { newName }), ...(visible === undefined ? {} : { visible }), stdout: result.stdout };
+}
+
+function parseLayerPath(stdout) {
+  const line = stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(LAYER_PATH_RESULT_PREFIX));
+  if (!line) {
+    throw new Error(`Aseprite layer creation did not return the created layer path.\nstdout:\n${stdout.trim() || "(no stdout)"}`);
+  }
+  return line.slice(LAYER_PATH_RESULT_PREFIX.length);
 }
 
 export async function createLayer(input) {
-  return manageLayer(input, "create", validateCreateLayerInput);
+  const { stdout, ...result } = await manageLayer(input, "create", validateCreateLayerInput);
+  return { ...result, parentGroup: input.parent_group ?? null, layerPath: parseLayerPath(stdout) };
+}
+
+export async function createGroup(input) {
+  const validateInput = (raw) => {
+    const { groupName, ...validated } = validateCreateGroupInput(raw);
+    return { ...validated, layerName: groupName };
+  };
+  const { stdout, layerName, ...result } = await manageLayer(input, "create_group", validateInput);
+  return { ...result, groupName: layerName, parentGroup: input.parent_group ?? null, groupPath: parseLayerPath(stdout) };
 }
 
 export async function renameLayer(input) {
-  return manageLayer(input, "rename", validateRenameLayerInput);
+  const { stdout, ...result } = await manageLayer(input, "rename", validateRenameLayerInput);
+  return result;
 }
 
 export async function deleteLayer(input) {
-  return manageLayer(input, "delete", validateDeleteLayerInput);
+  const { stdout, ...result } = await manageLayer(input, "delete", validateDeleteLayerInput);
+  return result;
 }
 
 export async function setLayerVisibility(input) {
-  return manageLayer(input, "set_visibility", validateSetLayerVisibilityInput);
+  const { stdout, ...result } = await manageLayer(input, "set_visibility", validateSetLayerVisibilityInput);
+  return result;
 }
 
 function parseInspectResult(stdout) {
@@ -879,6 +938,7 @@ function parseInspectResult(stdout) {
       composite_grid_legend: Array.isArray(result.composite_grid_legend) ? {} : (result.composite_grid_legend ?? {}),
       composite_grid_omitted: result.composite_grid_omitted ?? true,
       tags: Array.isArray(result.tags) ? result.tags : [],
+      layers: result.layers.map((layer) => ({ ...layer, parent: layer.parent ?? null })),
       colors: result.colors ?? [],
     };
   } catch (error) {
@@ -1080,14 +1140,33 @@ export async function startServer() {
     "create_layer",
     {
       title: "Create Aseprite Layer",
-      description: "Creates a named image layer in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      description: "Creates a named image layer in an existing .aseprite sprite using the bundled Lua script. Omitting parent_group creates it at the root; otherwise parent_group must select an existing group by unique name or slash-separated path such as \"Character/Hair\". The name must not contain \"/\", which separates paths, and must be unique among its siblings only, so same-named variants may live in different groups. Returns the new layer_path. Does not run arbitrary Lua.",
       inputSchema: CREATE_LAYER_INPUT_SCHEMA,
       outputSchema: CREATE_LAYER_SUCCESS_SCHEMA,
     },
     async (input) => {
       try {
         const result = await createLayer(input);
-        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName };
+        const structuredContent = { ok: true, input_path: result.inputPath, layer_name: result.layerName, parent_group: result.parentGroup, layer_path: result.layerPath };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_group",
+    {
+      title: "Create Aseprite Layer Group",
+      description: "Creates a named group layer in an existing .aseprite sprite using the bundled Lua script. Omitting parent_group creates it at the root; otherwise parent_group must select an existing group by unique name or slash-separated path, which nests the new group. The name must not contain \"/\", which separates paths, and must be unique among its siblings. Returns the new group_path. Does not run arbitrary Lua.",
+      inputSchema: CREATE_GROUP_INPUT_SCHEMA,
+      outputSchema: CREATE_GROUP_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const result = await createGroup(input);
+        const structuredContent = { ok: true, input_path: result.inputPath, group_name: result.groupName, parent_group: result.parentGroup, group_path: result.groupPath };
         return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
@@ -1099,7 +1178,7 @@ export async function startServer() {
     "rename_layer",
     {
       title: "Rename Aseprite Layer",
-      description: "Renames one exactly matched layer in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      description: "Renames one layer or group, selected by unique name or slash-separated path, in an existing .aseprite sprite using the bundled Lua script. The new name must not contain \"/\", which separates paths, and must be unique among its siblings. Does not run arbitrary Lua.",
       inputSchema: RENAME_LAYER_INPUT_SCHEMA,
       outputSchema: RENAME_LAYER_SUCCESS_SCHEMA,
     },
@@ -1118,7 +1197,7 @@ export async function startServer() {
     "delete_layer",
     {
       title: "Delete Aseprite Layer",
-      description: "Deletes one exactly matched layer from an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      description: "Deletes one layer or group (with its children), selected by unique name or slash-separated path, from an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
       inputSchema: DELETE_LAYER_INPUT_SCHEMA,
       outputSchema: DELETE_LAYER_SUCCESS_SCHEMA,
     },
@@ -1137,7 +1216,7 @@ export async function startServer() {
     "set_layer_visibility",
     {
       title: "Set Aseprite Layer Visibility",
-      description: "Sets visibility for one exactly matched layer in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
+      description: "Sets visibility for one layer or group, selected by unique name or slash-separated path, in an existing .aseprite sprite using the bundled Lua script. Does not run arbitrary Lua.",
       inputSchema: SET_LAYER_VISIBILITY_INPUT_SCHEMA,
       outputSchema: SET_LAYER_VISIBILITY_SUCCESS_SCHEMA,
     },
@@ -1156,7 +1235,7 @@ export async function startServer() {
     "draw_pixels",
     {
       title: "Draw Aseprite Pixels",
-      description: "Draws validated hex-color pixels into an existing .aseprite sprite using the bundled Lua script. Omitting frame_index targets frame zero. Does not run arbitrary Lua.",
+      description: "Draws validated hex-color pixels into an existing .aseprite sprite using the bundled Lua script. layer_name selects an image layer by unique name or slash-separated path such as \"Hair/hair_001\"; an unmatched bare name creates a root layer, while an unmatched path or ambiguous name is rejected. Omitting frame_index targets frame zero. Does not run arbitrary Lua.",
       inputSchema: DRAW_PIXELS_INPUT_SCHEMA,
       outputSchema: DRAW_PIXELS_SUCCESS_SCHEMA,
     },
@@ -1187,7 +1266,7 @@ export async function startServer() {
   ]) {
     server.registerTool(
       name,
-      { title, description: `${description} Omitting layer_name targets the first image layer; omitting frame_index targets frame zero. Does not run arbitrary Lua.`, inputSchema, outputSchema: DRAW_PRIMITIVE_SUCCESS_SCHEMA },
+      { title, description: `${description} layer_name selects an image layer by unique name or slash-separated path such as \"Hair/hair_001\"; an unmatched bare name creates a root layer, while an unmatched path or ambiguous name is rejected. Omitting layer_name targets the first image layer; omitting frame_index targets frame zero. Does not run arbitrary Lua.`, inputSchema, outputSchema: DRAW_PRIMITIVE_SUCCESS_SCHEMA },
       async (input) => {
         try {
           const result = await operation(input);
@@ -1204,7 +1283,7 @@ export async function startServer() {
     "replace_color",
     {
       title: "Replace Aseprite Color",
-      description: "Replaces one exact visible RGB(A) color across frame-zero image layers, optionally scoped to one named layer. Does not run arbitrary Lua.",
+      description: "Replaces one exact visible RGB(A) color across frame-zero image layers, optionally scoped to one image layer selected by unique name or slash-separated path. Does not run arbitrary Lua.",
       inputSchema: REPLACE_COLOR_INPUT_SCHEMA,
       outputSchema: REPLACE_COLOR_SUCCESS_SCHEMA,
     },
@@ -1223,7 +1302,7 @@ export async function startServer() {
     "inspect_sprite",
     {
       title: "Inspect Aseprite Sprite",
-      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs, animation tags with their zero-based frame range and direction, and whether each layer has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
+      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs, animation tags with their zero-based frame range and direction, and the layer hierarchy: each layer's type, slash-separated path, parent group path or null at the root, and whether it has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
       inputSchema: INSPECT_SPRITE_INPUT_SCHEMA,
       outputSchema: INSPECT_SPRITE_SUCCESS_SCHEMA,
     },

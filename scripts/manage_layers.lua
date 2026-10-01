@@ -4,52 +4,48 @@ local operation = app.params.operation
 local layer_name = app.params.layer_name
 local new_name = app.params.new_name
 local visible = app.params.visible
+local parent_group = app.params.parent_group
 
 if not input_path or input_path == "" then error("input_path is required") end
 if not layer_name or layer_name == "" then error("layer_name is required") end
-if operation ~= "create" and operation ~= "rename" and operation ~= "delete" and operation ~= "set_visibility" then
+if operation ~= "create" and operation ~= "create_group" and operation ~= "rename" and operation ~= "delete" and operation ~= "set_visibility" then
   error("unsupported layer operation")
 end
+
+local selector = dofile(app.fs.joinPath(app.fs.filePath(debug.getinfo(1, "S").source:sub(2)), "layer_selector.lua"))
 
 local sprite = app.open(input_path)
 if not sprite then error("could not open input_path") end
 
-local function visit_layers(layers, visitor)
-  for _, layer in ipairs(layers) do
-    visitor(layer)
-    if layer.isGroup then visit_layers(layer.layers, visitor) end
+-- Names only need to be unique among siblings; same-named layers in different groups are
+-- targeted by path, and bare-name selectors that match several layers are rejected.
+local function require_unique_sibling_name(parent, name)
+  for _, sibling in ipairs(parent.layers) do
+    if sibling.name == name then error("layer already exists: " .. selector.path(sprite, sibling)) end
   end
 end
 
-local function matching_layers(name)
-  local matches = {}
-  visit_layers(sprite.layers, function(candidate)
-    if candidate.name == name then table.insert(matches, candidate) end
-  end)
-  return matches
-end
-
-local function require_one_layer(name)
-  local matches = matching_layers(name)
-  if #matches == 0 then error("layer not found: " .. name) end
-  if #matches > 1 then error("layer target is ambiguous: " .. name) end
-  return matches[1]
-end
-
-if operation == "create" then
-  if #matching_layers(layer_name) > 0 then error("layer already exists: " .. layer_name) end
-  local layer = sprite:newLayer()
+if operation == "create" or operation == "create_group" then
+  local parent = sprite
+  if parent_group and parent_group ~= "" then
+    parent = selector.require(sprite, parent_group)
+    if not parent.isGroup then error("parent_group is not a group: " .. parent_group) end
+  end
+  require_unique_sibling_name(parent, layer_name)
+  local layer = operation == "create" and sprite:newLayer() or sprite:newGroup()
   layer.name = layer_name
+  if parent ~= sprite then layer.parent = parent end
+  print("__ASEPRITE_MCP_LAYER_PATH__" .. selector.path(sprite, layer))
 elseif operation == "rename" then
   if not new_name or new_name == "" then error("new_name is required") end
-  local layer = require_one_layer(layer_name)
-  if #matching_layers(new_name) > 0 then error("layer already exists: " .. new_name) end
+  local layer = selector.require(sprite, layer_name)
+  require_unique_sibling_name(layer.parent, new_name)
   layer.name = new_name
 elseif operation == "delete" then
-  sprite:deleteLayer(require_one_layer(layer_name))
+  sprite:deleteLayer((selector.require(sprite, layer_name)))
 else
   if visible ~= "true" and visible ~= "false" then error("visible must be true or false") end
-  require_one_layer(layer_name).isVisible = visible == "true"
+  selector.require(sprite, layer_name).isVisible = visible == "true"
 end
 
 sprite:saveAs(input_path)
