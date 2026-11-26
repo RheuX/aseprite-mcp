@@ -18,6 +18,7 @@ This prototype currently provides:
 - `fill_region` — flood-fill one bounded connected region.
 - `replace_color` — replace one exact visible RGB(A) color across frame-zero image layers.
 - `inspect_sprite` — read metadata, visible per-layer pixels, and composited color usage for one frame (frame zero by default).
+- `preview_sprite` — view the transparent composite of any frame as an inline, nearest-neighbor PNG.
 - `create_frame` — append an empty frame, or a copy of an existing frame.
 - `set_frame_duration` — set how long one frame is displayed, in milliseconds.
 - `create_tag` — name an inclusive frame range as an animation tag with a playback direction.
@@ -28,6 +29,7 @@ This prototype currently provides:
 - `delete_layer` — delete one exactly matched layer or group.
 - `set_layer_visibility` — show or hide one exactly matched layer or group.
 - `export_png` — export frame zero of an existing sprite to a new PNG file.
+- `export_spritesheet` — export a packed PNG atlas and Aseprite JSON with frame bounds, durations, and animation tags.
 - `export_layer` — export one layer or group to a new full-canvas transparent PNG.
 - `export_layers` — export several layers or groups in one call, one
   full-canvas transparent PNG each.
@@ -109,7 +111,7 @@ available to every local Claude Code project.
 
 ## Verify a client connection
 
-In either client, confirm all seventeen tools are available, then run this chain
+In either client, confirm the tools listed above are available, then run this chain
 with an absolute, writable temporary path:
 
 1. `create_sprite` with `width: 16`, `height: 16`, and
@@ -309,9 +311,20 @@ replaced. Tags may overlap.
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","name":"walk","from_frame":4,"to_frame":11,"direction":"pingpong"}
 ```
 
-Playback previews and GIF or sprite-sheet export are not yet supported. Run
-the composite audit below on every frame you edit by passing its `frame_index`
-to `inspect_sprite`.
+Run the composite audit below on every frame you edit by passing its
+`frame_index` to `inspect_sprite` and `preview_sprite`.
+
+Use `export_spritesheet` to export the complete timeline as a packed PNG atlas
+with Aseprite's `json-array` metadata. The JSON uses the same base filename as
+the atlas and records each frame's rectangle and duration in milliseconds,
+plus the named animation ranges and directions. Both paths must be available
+and the output directory must already exist. The source sprite is read-only.
+
+```json
+{"input_path":"/tmp/character.aseprite","output_path":"/tmp/character-sheet.png"}
+```
+
+This produces `character-sheet.png` and `character-sheet.json`.
 
 `inspect_sprite` reports `frameCount`, the `inspectedFrame`, a `frames` list
 with every frame's `durationMs`, and a `tags` list ordered by start frame (as
@@ -383,13 +396,25 @@ For every sprite created or edited with this project, the composited image
 of each edited frame is the source of truth for visual review. Before an asset is
 considered ready, inspect `composite_grid` and its legend for a continuous
 silhouette, unintended transparent gaps, detached pixels, and incorrect
-overdraw. Then review a magnified nearest-neighbor render of the composited
-image for readability, palette hierarchy, and transparency. Do not approve an
-asset solely from its layers, draw commands, or file metadata.
+overdraw. Then call `preview_sprite` to review an inline, magnified
+nearest-neighbor PNG for readability, palette hierarchy, and transparency.
+If the grid is omitted, use the preview as the composite evidence.
+
+```json
+{"input_path":"/tmp/character.aseprite","frame_index":0,"scale":8}
+```
+
+`preview_sprite` defaults to frame zero and 4× zoom. Use an integer `scale`
+from 1 to 16. If a large preview exceeds 4,194,304 pixels or 4 MiB of PNG data,
+retry with a smaller scale. For file delivery, use `export_png` for frame zero
+or `export_spritesheet` for the complete animation.
 
 If either review reveals an issue, correct the sprite and repeat both
 composite checks. Per-layer inspection remains useful for diagnosis but does
 not replace this audit.
+
+The [sprite-composite-review skill](.agents/skills/sprite-composite-review/SKILL.md)
+packages this workflow for reuse in other projects that connect to the MCP.
 
 ```json
 {"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}
@@ -466,7 +491,7 @@ the layers, four colors, correction, and PNG signature automatically.
 
 | Check | Codex | Claude Code |
 | --- | --- | --- |
-| Connect and discover all twelve tools | Manual verification required | Manual verification required |
+| Connect and discover the supported tools | Manual verification required | Manual verification required |
 | Invoke each tool | Manual verification required | Manual verification required |
 | Chain `create_sprite → draw_pixels → inspect_sprite` | Manual verification required | Manual verification required |
 

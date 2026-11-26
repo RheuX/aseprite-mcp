@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
-import { access, lstat } from "node:fs/promises";
+import { access, link, lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { constants } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -31,6 +31,7 @@ const CREATE_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/create_sprite.lu
 const DRAW_PIXELS_SCRIPT = resolve(projectDirectory, "scripts/draw_pixels.lua");
 const DRAW_PRIMITIVES_SCRIPT = resolve(projectDirectory, "scripts/draw_primitives.lua");
 const INSPECT_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/inspect_sprite.lua");
+const PREVIEW_SPRITE_SCRIPT = resolve(projectDirectory, "scripts/preview_sprite.lua");
 const MANAGE_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/manage_layers.lua");
 const REPLACE_COLOR_SCRIPT = resolve(projectDirectory, "scripts/replace_color.lua");
 const CREATE_FRAME_SCRIPT = resolve(projectDirectory, "scripts/create_frame.lua");
@@ -41,6 +42,11 @@ const EXPORT_LAYERS_SCRIPT = resolve(projectDirectory, "scripts/export_layers.lu
 const MAX_DIMENSION = 16384;
 const MAX_PIXELS = 4096;
 const MAX_INSPECTED_PIXELS = 4096;
+const DEFAULT_PREVIEW_SCALE = 4;
+const MAX_PREVIEW_SCALE = 16;
+const MAX_PREVIEW_PIXELS = 4 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_EXPORT_LAYERS = 256;
 // .aseprite stores frame durations as an unsigned 16-bit millisecond value.
 const MAX_FRAME_DURATION_MS = 65535;
@@ -110,6 +116,9 @@ export const INSPECT_SPRITE_INPUT_SCHEMA = z.strictObject({
 export const EXPORT_PNG_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
   output_path: z.string(),
+});
+export const PREVIEW_SPRITE_INPUT_SCHEMA = INSPECT_SPRITE_INPUT_SCHEMA.extend({
+  scale: z.number().int().min(1).max(MAX_PREVIEW_SCALE).optional(),
 });
 export const EXPORT_LAYER_INPUT_SCHEMA = z.strictObject({
   input_path: z.string(),
@@ -349,6 +358,18 @@ const EXPORT_PNG_SUCCESS_SCHEMA = z.strictObject({
   input_path: z.string(),
   output_path: z.string(),
   bytes: z.number().int().positive(),
+});
+const PREVIEW_SPRITE_SUCCESS_SCHEMA = z.strictObject({
+  ok: z.literal(true),
+  input_path: z.string(),
+  frame_index: z.number().int().nonnegative(),
+  scale: z.number().int().positive(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+const EXPORT_SPRITESHEET_SUCCESS_SCHEMA = EXPORT_PNG_SUCCESS_SCHEMA.extend({
+  data_path: z.string(),
+  frame_count: z.number().int().positive(),
 });
 const EXPORT_LAYER_SUCCESS_SCHEMA = z.strictObject({
   ok: z.literal(true),
@@ -1068,11 +1089,15 @@ export async function inspectSprite(input) {
 }
 
 async function assertPngExportTargets(inputPath, outputPath, overwrite = false) {
-  const outputDirectory = dirname(outputPath);
   await assertExistingReadableSprite(inputPath);
   await access(ASEPRITE_EXECUTABLE, constants.X_OK).catch(() => {
     throw new Error(`Aseprite executable is unavailable: ${ASEPRITE_EXECUTABLE}`);
   });
+  await assertExportOutput(outputPath, overwrite);
+}
+
+async function assertExportOutput(outputPath, overwrite = false) {
+  const outputDirectory = dirname(outputPath);
   await access(outputDirectory, constants.W_OK).catch(() => {
     throw new Error(`Output directory is not writable: ${outputDirectory}`);
   });
@@ -1115,6 +1140,78 @@ export async function exportPng(input) {
     throw new Error(commandFailure(error));
   }
   return { inputPath, outputPath, bytes: await exportedPngBytes(outputPath) };
+}
+
+async function previewSprite(input) {
+  const { scale = DEFAULT_PREVIEW_SCALE, ...spriteInput } = parseToolInput(PREVIEW_SPRITE_INPUT_SCHEMA, input);
+  const { inputPath, frameIndex } = validateInspectSpriteInput(spriteInput);
+  await assertExistingReadableSprite(inputPath);
+  const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-preview-"));
+  const outputPath = join(directory, "preview.png");
+  try {
+    try {
+      await executeFile(ASEPRITE_EXECUTABLE, [
+        "--batch",
+        "--script-param", `input_path=${inputPath}`,
+        "--script-param", `output_path=${outputPath}`,
+        "--script-param", `frame_index=${frameIndex}`,
+        "--script-param", `scale=${scale}`,
+        "--script-param", `max_pixels=${MAX_PREVIEW_PIXELS}`,
+        "--script", PREVIEW_SPRITE_SCRIPT,
+      ], { cwd: projectDirectory, maxBuffer: 1024 * 1024, timeout: 30_000 });
+    } catch (error) {
+      throw new Error(commandFailure(error));
+    }
+    if (await exportedPngBytes(outputPath) > MAX_PREVIEW_BYTES) {
+      throw new Error(`Preview PNG exceeds ${MAX_PREVIEW_BYTES} bytes; choose a smaller scale`);
+    }
+    const png = await readFile(outputPath);
+    if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE) || png.toString("ascii", 12, 16) !== "IHDR") {
+      throw new Error("Aseprite did not generate a valid preview PNG");
+    }
+    return { inputPath, frameIndex, scale, width: png.readUInt32BE(16), height: png.readUInt32BE(20), png };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function exportSpritesheet(input) {
+  const { inputPath, outputPath } = validateExportPngInput(input);
+  const dataPath = `${outputPath.slice(0, -extname(outputPath).length)}.json`;
+  await assertPngExportTargets(inputPath, outputPath);
+  await assertExportOutput(dataPath);
+
+  // Keep both intermediate files on the destination filesystem and retain their final names.
+  const directory = await mkdtemp(join(dirname(outputPath), ".aseprite-mcp-sheet-"));
+  const stagedPng = join(directory, basename(outputPath));
+  const stagedData = join(directory, basename(dataPath));
+  try {
+    try {
+      await executeFile(ASEPRITE_EXECUTABLE, [
+        "--batch", "--list-tags", inputPath, "--sheet-type", "packed", "--format", "json-array",
+        "--data", stagedData, "--sheet", stagedPng,
+      ], { cwd: projectDirectory, maxBuffer: 1024 * 1024, timeout: 30_000 });
+    } catch (error) {
+      throw new Error(commandFailure(error));
+    }
+    const bytes = await exportedPngBytes(stagedPng);
+    const data = JSON.parse(await readFile(stagedData, "utf8"));
+    if (!Array.isArray(data?.frames) || data.frames.length === 0) {
+      throw new Error("Aseprite did not generate frame metadata for the sprite sheet");
+    }
+
+    // Hard links publish only complete files and fail if another caller created either path.
+    await link(stagedPng, outputPath);
+    try {
+      await link(stagedData, dataPath);
+    } catch (error) {
+      await rm(outputPath);
+      throw error;
+    }
+    return { inputPath, outputPath, dataPath, bytes, frameCount: data.frames.length };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 export async function exportLayer(input) {
@@ -1477,6 +1574,50 @@ export async function startServer() {
           structuredContent: result,
           content: [{ type: "text", text: JSON.stringify(result) }],
         };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "preview_sprite",
+    {
+      title: "Preview Aseprite Sprite",
+      description: `Returns an inline transparent PNG of one composited frame using nearest-neighbor scaling. Defaults to frame zero and scale ${DEFAULT_PREVIEW_SCALE}; scale must be an integer from 1 to ${MAX_PREVIEW_SCALE}. The preview is limited to ${MAX_PREVIEW_PIXELS} pixels and ${MAX_PREVIEW_BYTES} PNG bytes. Does not modify the source.`,
+      inputSchema: PREVIEW_SPRITE_INPUT_SCHEMA,
+      outputSchema: PREVIEW_SPRITE_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const { inputPath, frameIndex, scale, width, height, png } = await previewSprite(input);
+        const structuredContent = { ok: true, input_path: inputPath, frame_index: frameIndex, scale, width, height };
+        return {
+          structuredContent,
+          content: [
+            { type: "text", text: JSON.stringify(structuredContent) },
+            { type: "image", mimeType: "image/png", data: png.toString("base64") },
+          ],
+        };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "export_spritesheet",
+    {
+      title: "Export Aseprite Sprite Sheet",
+      description: "Exports all frames as a packed PNG sprite sheet and writes same-stem Aseprite JSON with frame bounds, durations, and animation tags. The input and PNG output paths must be absolute. Refuses to overwrite either output and does not modify the source.",
+      inputSchema: EXPORT_PNG_INPUT_SCHEMA,
+      outputSchema: EXPORT_SPRITESHEET_SUCCESS_SCHEMA,
+    },
+    async (input) => {
+      try {
+        const { inputPath, outputPath, dataPath, bytes, frameCount } = await exportSpritesheet(input);
+        const structuredContent = { ok: true, input_path: inputPath, output_path: outputPath, bytes, data_path: dataPath, frame_count: frameCount };
+        return { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }] };
       } catch (error) {
         return toolError(error);
       }

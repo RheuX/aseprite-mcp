@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -93,7 +93,7 @@ async function withMcpClient(run) {
       const result = await client.callTool({ name, arguments: arguments_ });
       assert.equal(result.isError, undefined, `${name} must succeed: ${result.content[0]?.text}`);
       return result.structuredContent;
-    });
+    }, client);
   } finally {
     await client.close();
   }
@@ -480,6 +480,25 @@ test("draws inside the sprite canvas when the target cel is offset and cropped",
   assert.ok((await server.inspectSprite({ input_path: testSpritePath })).pixels.some((pixel) => pixel.layer === "Offset Cel" && pixel.x === 0 && pixel.y === 0 && pixel.color === "#654321FF"));
 });
 
+test("draw_pixels grows cropped cels and keeps the original composite pixels", { skip: !runIntegrationTests }, async () => {
+  await withFreshSprite("draw-pixels-expand", async (spritePath) => {
+    await withMcpClient(async (callTool) => {
+      const target = { input_path: spritePath, layer_name: "Artwork" };
+      await callTool("draw_rectangle", { ...target, x: 4, y: 4, width: 1, height: 1, color: "#00FF00" });
+      const drawn = await callTool("draw_pixels", { ...target, pixels: [
+        { x: 0, y: 0, color: "#FF0000" },
+        { x: 7, y: 7, color: "#0000FF" },
+      ] });
+      assert.equal(drawn.pixel_count, 2);
+      const { composite_grid: grid, composite_grid_legend: legend } = await callTool("inspect_sprite", { input_path: spritePath });
+      assert.equal(legend[grid[0][0]], "#FF0000FF");
+      assert.equal(legend[grid[4][4]], "#00FF00FF");
+      assert.equal(legend[grid[7][7]], "#0000FFFF");
+      assert.equal(grid[4][5], ".");
+    });
+  });
+});
+
 test("preserves off-canvas cel artwork while drawing within sprite bounds", { skip: !runIntegrationTests }, async () => {
   await createOffcanvasCel("Offcanvas Cel");
   await server.drawRectangle({ input_path: testSpritePath, x: 15, y: 15, width: 1, height: 1, color: "#0000FF", layer_name: "Offcanvas Cel" });
@@ -863,6 +882,82 @@ async function readPng(pngPath) {
   const line = stdout.split(/\r?\n/).find((candidate) => candidate.startsWith("__PNG__"));
   return JSON.parse(line.slice("__PNG__".length));
 }
+
+test("returns an inline nearest-neighbor composite of the selected frame", { skip: !runIntegrationTests }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-preview-test-"));
+  const inputPath = join(directory, "frames.aseprite");
+  const previewPath = join(directory, "preview.png");
+  try {
+    await withMcpClient(async (callTool, client) => {
+      await callTool("create_sprite", { output_path: inputPath, width: 2, height: 2 });
+      await callTool("draw_pixels", { input_path: inputPath, pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+      await callTool("create_frame", { input_path: inputPath });
+      await callTool("draw_pixels", { input_path: inputPath, frame_index: 1, pixels: [{ x: 1, y: 0, color: "#00FF0080" }] });
+      const sourceBefore = await readFile(inputPath);
+
+      const preview = await client.callTool({ name: "preview_sprite", arguments: { input_path: inputPath, frame_index: 1, scale: 2 } });
+      assert.equal(preview.isError, undefined, preview.content[0]?.text);
+      assert.deepEqual(preview.structuredContent, { ok: true, input_path: inputPath, frame_index: 1, scale: 2, width: 4, height: 4 });
+      const image = preview.content.find(({ type }) => type === "image");
+      assert.equal(image?.mimeType, "image/png");
+      await writeFile(previewPath, Buffer.from(image.data, "base64"));
+      assert.deepEqual(await readPng(previewPath), {
+        width: 4, height: 4, pixels: ["2,0=#00FF0080", "3,0=#00FF0080", "2,1=#00FF0080", "3,1=#00FF0080"],
+      });
+
+      const invalid = await client.callTool({ name: "preview_sprite", arguments: { input_path: inputPath, frame_index: 2 } });
+      assert.equal(invalid.isError, true);
+      assert.match(invalid.content[0].text, /frame_index out of range/);
+      assert.deepEqual(await readFile(inputPath), sourceBefore);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("exports a sprite sheet with frame bounds, durations and animation tags", { skip: !runIntegrationTests }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-sheet-test-"));
+  const inputPath = join(directory, "frames.aseprite");
+  const outputPath = join(directory, "characters.png");
+  const dataPath = join(directory, "characters.json");
+  try {
+    await withMcpClient(async (callTool, client) => {
+      await callTool("create_sprite", { output_path: inputPath, width: 2, height: 2 });
+      await callTool("draw_pixels", { input_path: inputPath, pixels: [{ x: 0, y: 0, color: "#FF0000" }] });
+      await callTool("create_frame", { input_path: inputPath });
+      await callTool("draw_pixels", { input_path: inputPath, frame_index: 1, pixels: [{ x: 1, y: 0, color: "#00FF00" }] });
+      await callTool("set_frame_duration", { input_path: inputPath, frame_index: 1, duration_ms: 240 });
+      await callTool("create_tag", { input_path: inputPath, name: "Idle", from_frame: 0, to_frame: 1, direction: "pingpong" });
+      const sourceBefore = await readFile(inputPath);
+      const args = { input_path: inputPath, output_path: outputPath };
+
+      await writeFile(dataPath, "existing");
+      const collision = await client.callTool({ name: "export_spritesheet", arguments: args });
+      assert.equal(collision.isError, true);
+      assert.equal(await readFile(dataPath, "utf8"), "existing");
+      await assert.rejects(stat(outputPath), { code: "ENOENT" });
+      await rm(dataPath);
+
+      const result = await callTool("export_spritesheet", args);
+      assert.deepEqual(result, {
+        ok: true, input_path: inputPath, output_path: outputPath, bytes: (await stat(outputPath)).size, data_path: dataPath, frame_count: 2,
+      });
+      const { frames, meta } = JSON.parse(await readFile(dataPath, "utf8"));
+      assert.equal(meta.image, "characters.png");
+      const { name, from, to, direction } = meta.frameTags[0];
+      assert.deepEqual({ name, from, to, direction }, { name: "Idle", from: 0, to: 1, direction: "pingpong" });
+      assert.deepEqual(frames.map(({ duration, frame: { w, h } }) => [duration, w, h]), [[100, 2, 2], [240, 2, 2]]);
+      const sheet = await readPng(outputPath);
+      assert.deepEqual(new Set(sheet.pixels), new Set([
+        `${frames[0].frame.x},${frames[0].frame.y}=#FF0000FF`,
+        `${frames[1].frame.x + 1},${frames[1].frame.y}=#00FF00FF`,
+      ]));
+      assert.deepEqual(await readFile(inputPath), sourceBefore);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 async function withPortraitParts(run) {
   const directory = await mkdtemp(join(tmpdir(), "aseprite-mcp-portrait-"));

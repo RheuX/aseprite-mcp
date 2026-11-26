@@ -38,15 +38,12 @@ else
 end
 
 local cel = layer:cel(frame_number)
-if not cel then
-  -- Start from a cleared image so indexed sprites use their transparent index, not index 0.
-  local spec = ImageSpec(sprite.spec)
-  spec.transparentColor = sprite.transparentColor
-  local blank = Image(spec)
-  blank:clear()
-  cel = sprite:newCel(layer, frame_number, blank)
-end
-local image = cel.image
+local source = cel and cel.image
+local left = cel and cel.position.x or pixels[1].x
+local top = cel and cel.position.y or pixels[1].y
+local right = source and left + source.width or left + 1
+local bottom = source and top + source.height or top + 1
+local colors = {}
 
 for index, pixel in ipairs(pixels) do
   if type(pixel.x) ~= "number" or type(pixel.y) ~= "number" then
@@ -62,10 +59,41 @@ for index, pixel in ipairs(pixels) do
     alpha = "FF"
   end
   if not red then error("pixel " .. index .. " has an invalid color") end
-  image:drawPixel(
-    pixel.x - cel.position.x,
-    pixel.y - cel.position.y,
-    Color{ r=tonumber(red, 16), g=tonumber(green, 16), b=tonumber(blue, 16), a=tonumber(alpha, 16) })
+  colors[index] = Color{ r=tonumber(red, 16), g=tonumber(green, 16), b=tonumber(blue, 16), a=tonumber(alpha, 16) }
+  left = math.min(left, pixel.x)
+  top = math.min(top, pixel.y)
+  right = math.max(right, pixel.x + 1)
+  bottom = math.max(bottom, pixel.y + 1)
+end
+
+local image = source
+if not source or right - left ~= source.width or bottom - top ~= source.height then
+  local spec = ImageSpec(source and source.spec or sprite.spec)
+  spec.width = right - left
+  spec.height = bottom - top
+  spec.transparentColor = sprite.transparentColor
+  image = Image(spec)
+  image:clear()
+  if source then
+    local offset_x = cel.position.x - left
+    local offset_y = cel.position.y - top
+    for y = 0, source.height - 1 do
+      for x = 0, source.width - 1 do
+        image:drawPixel(x + offset_x, y + offset_y, source:getPixel(x, y))
+      end
+    end
+  end
+end
+
+for index, pixel in ipairs(pixels) do
+  image:drawPixel(pixel.x - left, pixel.y - top, colors[index])
+end
+
+if not cel then
+  sprite:newCel(layer, frame_number, image, Point(left, top))
+elseif image ~= source then
+  cel.image = image
+  cel.position = Point(left, top)
 end
 
 sprite:saveAs(input_path)
