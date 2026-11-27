@@ -909,6 +909,12 @@ test("returns an inline nearest-neighbor composite of the selected frame", { ski
       assert.equal(invalid.isError, true);
       assert.match(invalid.content[0].text, /frame_index out of range/);
       assert.deepEqual(await readFile(inputPath), sourceBefore);
+
+      const stripPath = join(directory, "strip.aseprite");
+      await callTool("create_sprite", { output_path: stripPath, width: 2001, height: 1 });
+      const tooWide = await client.callTool({ name: "preview_sprite", arguments: { input_path: stripPath, scale: 4 } });
+      assert.equal(tooWide.isError, true);
+      assert.match(tooWide.content[0].text, /8000 pixels per side/);
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

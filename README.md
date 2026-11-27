@@ -405,8 +405,8 @@ If the grid is omitted, use the preview as the composite evidence.
 ```
 
 `preview_sprite` defaults to frame zero and 4× zoom. Use an integer `scale`
-from 1 to 16. If a large preview exceeds 4,194,304 pixels or 4 MiB of PNG data,
-retry with a smaller scale. For file delivery, use `export_png` for frame zero
+from 1 to 16. If a large preview exceeds 8,000 pixels per side, 4,194,304
+pixels in total, or 3,750,000 bytes of PNG data, retry with a smaller scale. For file delivery, use `export_png` for frame zero
 or `export_spritesheet` for the complete animation.
 
 If either review reveals an issue, correct the sprite and repeat both

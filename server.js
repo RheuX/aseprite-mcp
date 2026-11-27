@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
-import { access, link, lstat, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, copyFile, link, lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -45,7 +45,9 @@ const MAX_INSPECTED_PIXELS = 4096;
 const DEFAULT_PREVIEW_SCALE = 4;
 const MAX_PREVIEW_SCALE = 16;
 const MAX_PREVIEW_PIXELS = 4 * 1024 * 1024;
-const MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
+// Inline images must stay within common client limits: 8000 px per side and 5 MB of base64 data.
+const MAX_PREVIEW_DIMENSION = 8000;
+const MAX_PREVIEW_BYTES = 3_750_000;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_EXPORT_LAYERS = 256;
 // .aseprite stores frame durations as an unsigned 16-bit millisecond value.
@@ -1157,6 +1159,7 @@ async function previewSprite(input) {
         "--script-param", `frame_index=${frameIndex}`,
         "--script-param", `scale=${scale}`,
         "--script-param", `max_pixels=${MAX_PREVIEW_PIXELS}`,
+        "--script-param", `max_dimension=${MAX_PREVIEW_DIMENSION}`,
         "--script", PREVIEW_SPRITE_SCRIPT,
       ], { cwd: projectDirectory, maxBuffer: 1024 * 1024, timeout: 30_000 });
     } catch (error) {
@@ -1172,6 +1175,25 @@ async function previewSprite(input) {
     return { inputPath, frameIndex, scale, width: png.readUInt32BE(16), height: png.readUInt32BE(20), png };
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+}
+
+// Hard links publish only complete files and fail if another caller created the target. Filesystems
+// without hard links (exFAT, FAT, many network shares) fall back to an exclusive copy.
+const NO_HARD_LINK_CODES = new Set(["ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV", "ENOSYS"]);
+async function publishExclusive(source, target) {
+  try {
+    await link(source, target);
+    return;
+  } catch (error) {
+    if (!NO_HARD_LINK_CODES.has(error.code)) throw error;
+  }
+  try {
+    await copyFile(source, target, constants.COPYFILE_EXCL);
+  } catch (error) {
+    // Never remove a target that another caller created; only clean up a partial copy of ours.
+    if (error.code !== "EEXIST") await rm(target, { force: true }).catch(() => {});
+    throw error;
   }
 }
 
@@ -1200,12 +1222,11 @@ async function exportSpritesheet(input) {
       throw new Error("Aseprite did not generate frame metadata for the sprite sheet");
     }
 
-    // Hard links publish only complete files and fail if another caller created either path.
-    await link(stagedPng, outputPath);
+    await publishExclusive(stagedPng, outputPath);
     try {
-      await link(stagedData, dataPath);
+      await publishExclusive(stagedData, dataPath);
     } catch (error) {
-      await rm(outputPath);
+      await rm(outputPath, { force: true }).catch(() => {});
       throw error;
     }
     return { inputPath, outputPath, dataPath, bytes, frameCount: data.frames.length };
@@ -1584,7 +1605,7 @@ export async function startServer() {
     "preview_sprite",
     {
       title: "Preview Aseprite Sprite",
-      description: `Returns an inline transparent PNG of one composited frame using nearest-neighbor scaling. Defaults to frame zero and scale ${DEFAULT_PREVIEW_SCALE}; scale must be an integer from 1 to ${MAX_PREVIEW_SCALE}. The preview is limited to ${MAX_PREVIEW_PIXELS} pixels and ${MAX_PREVIEW_BYTES} PNG bytes. Does not modify the source.`,
+      description: `Returns an inline transparent PNG of one composited frame using nearest-neighbor scaling. Defaults to frame zero and scale ${DEFAULT_PREVIEW_SCALE}; scale must be an integer from 1 to ${MAX_PREVIEW_SCALE}. The preview is limited to ${MAX_PREVIEW_DIMENSION} pixels per side, ${MAX_PREVIEW_PIXELS} pixels in total, and ${MAX_PREVIEW_BYTES} PNG bytes. Does not modify the source.`,
       inputSchema: PREVIEW_SPRITE_INPUT_SCHEMA,
       outputSchema: PREVIEW_SPRITE_SUCCESS_SCHEMA,
     },

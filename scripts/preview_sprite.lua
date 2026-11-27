@@ -12,6 +12,10 @@ local scale = tonumber(app.params.scale)
 local width = sprite.width * scale
 local height = sprite.height * scale
 local max_pixels = tonumber(app.params.max_pixels)
+local max_dimension = tonumber(app.params.max_dimension)
+if width > max_dimension or height > max_dimension then
+  error("preview would exceed " .. max_dimension .. " pixels per side; choose a smaller scale")
+end
 if width * height > max_pixels then
   error("preview would exceed " .. max_pixels .. " pixels; choose a smaller scale")
 end
