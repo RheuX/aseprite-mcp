@@ -58,21 +58,14 @@ local function rgba_color(pixel)
   return Color{ r = pc.rgbaR(pixel), g = pc.rgbaG(pixel), b = pc.rgbaB(pixel), a = pc.rgbaA(pixel) }
 end
 
-local function composite_image(sprite)
-  -- Render to RGB so alpha is authoritative; an indexed composite cannot distinguish transparency
-  -- from opaque background pixels that use the transparent palette index.
-  local image = Image(ImageSpec{ width = sprite.width, height = sprite.height, colorMode = ColorMode.RGB })
-  image:clear()
-  image:drawSprite(sprite, frame_number)
-  return image
-end
+local render_composite = dofile(app.fs.joinPath(app.fs.filePath(debug.getinfo(1, "S").source:sub(2)), "render_composite.lua"))
+local composite = render_composite(sprite, frame_number)
 
 local function composite_grid(sprite)
   if sprite.width > max_composite_grid_dimension or sprite.height > max_composite_grid_dimension then
     return nil, {}, true
   end
 
-  local image = composite_image(sprite)
   local rows = {}
   local symbols_by_color = {}
   local legend = {}
@@ -81,7 +74,7 @@ local function composite_grid(sprite)
   for y = 0, sprite.height - 1 do
     local row = {}
     for x = 0, sprite.width - 1 do
-      local pixel = image:getPixel(x, y)
+      local pixel = composite:getPixel(x, y)
       if app.pixelColor.rgbaA(pixel) > 0 then
         local color_key = color_string(rgba_color(pixel))
         local symbol = symbols_by_color[color_key]
@@ -103,12 +96,11 @@ local function composite_grid(sprite)
 end
 
 local function color_summary(sprite)
-  local image = composite_image(sprite)
   local counts = {}
   local colors = {}
   for y = 0, sprite.height - 1 do
     for x = 0, sprite.width - 1 do
-      local pixel = image:getPixel(x, y)
+      local pixel = composite:getPixel(x, y)
       if app.pixelColor.rgbaA(pixel) > 0 then
         local color_key = color_string(rgba_color(pixel))
         if not counts[color_key] then table.insert(colors, color_key) end
