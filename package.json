@@ -11,9 +11,15 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test test/server.test.js test/protocol.test.js",
-    "test:integration": "node --env-file-if-exists=.env --test test/integration.test.js"
+    "test:integration": "node --env-file-if-exists=.env --test test/integration.test.js",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.14.0"
   }
 }

@@ -74,6 +74,7 @@ const colorSchema = z.string({ error: "color must be #RRGGBB or #RRGGBBAA" })
 const printableNameSchema = (name) => z.string({ error: `${name} must be a non-empty printable string up to 128 characters` })
   .min(1, { error: `${name} must be a non-empty printable string up to 128 characters` })
   .max(128, { error: `${name} must be a non-empty printable string up to 128 characters` })
+  // eslint-disable-next-line no-control-regex -- rejecting control characters is the point.
   .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, { error: `${name} must be a non-empty printable string up to 128 characters` });
 // "/" separates group paths in layer selectors, so names written to the sprite must not contain it.
 const newLayerNameSchema = (name) => printableNameSchema(name)
@@ -1548,7 +1549,7 @@ export async function startServer() {
   ]) {
     server.registerTool(
       name,
-      { title, description: `${description} layer_name selects an image layer by unique name or slash-separated path such as \"Hair/hair_001\"; an unmatched bare name creates a root layer, while an unmatched path or ambiguous name is rejected. Omitting layer_name targets the first image layer; omitting frame_index targets frame zero. Does not run arbitrary Lua.`, inputSchema, outputSchema: DRAW_PRIMITIVE_SUCCESS_SCHEMA },
+      { title, description: `${description} layer_name selects an image layer by unique name or slash-separated path such as "Hair/hair_001"; an unmatched bare name creates a root layer, while an unmatched path or ambiguous name is rejected. Omitting layer_name targets the first image layer; omitting frame_index targets frame zero. Does not run arbitrary Lua.`, inputSchema, outputSchema: DRAW_PRIMITIVE_SUCCESS_SCHEMA },
       async (input) => {
         try {
           const result = await operation(input);
