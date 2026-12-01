@@ -1,14 +1,53 @@
 # aseprite-mcp
 
-`aseprite-mcp` is an early local MCP server that exposes a small, safe stdio
-bridge to Aseprite through bundled Lua scripts. It is client-agnostic: Codex,
-Claude Code, and other standards-compliant MCP clients launch the same command
-and discover the same tools. It is intended for local development and is not
-published to npm.
+Let AI agents draw, animate, and review pixel art in
+[Aseprite](https://www.aseprite.org/).
 
-## Status and supported tools
+`aseprite-mcp` is a local [MCP](https://modelcontextprotocol.io/) server that
+gives Claude Code, Codex, and other MCP clients a safe set of tools for
+creating sprites, organizing layers, building animations, and exporting PNGs
+and sprite sheets. It drives your own Aseprite install in batch mode through
+bundled Lua scripts.
 
-This prototype currently provides:
+**What makes it different: agents can check their own work.** `inspect_sprite`
+returns the composited image as a compact character grid, and
+`preview_sprite` returns a magnified PNG the agent can look at. Together they
+let an agent spot gaps, stray pixels, and broken outlines and fix them before
+handing the sprite over. See [the composite audit](#required-composite-audit-for-sprite-artwork).
+
+**Safe by design.** It never runs caller-provided Lua, only accepts absolute
+paths, refuses to overwrite files unless asked, and fails instead of guessing
+when a layer name is ambiguous.
+
+> Status: early (v0.1.0). Tested on macOS. Windows and Linux should work with
+> `ASEPRITE_PATH` set, but are untested.
+
+## Quick start
+
+You need Node.js 22+ and a local copy of Aseprite.
+
+```sh
+git clone https://github.com/RheuX/aseprite-mcp.git
+cd aseprite-mcp
+npm install
+```
+
+Then register it with your client, pointing `ASEPRITE_PATH` at the Aseprite
+executable:
+
+```sh
+# Claude Code
+claude mcp add --scope user aseprite-mcp \
+  -e ASEPRITE_PATH="/Applications/Aseprite.app/Contents/MacOS/aseprite" \
+  -- node "$PWD/server.js"
+```
+
+Then ask your agent something like *"Create a 16×16 pixel-art heart at
+/tmp/heart.aseprite, review the composite, and export it to PNG."* See
+[Connect Codex](#connect-codex) for Codex, and
+[Requirements](#requirements) for more setup options.
+
+## Tools
 
 - `create_sprite` — create a new RGB `.aseprite` file.
 - `draw_pixels` — draw validated hex-color pixels into an existing sprite.
@@ -62,8 +101,9 @@ export ASEPRITE_PATH="/path/to/Aseprite.app/Contents/MacOS/aseprite"
 ```
 
 `ASEPRITE_PATH` always takes precedence. If it is unset, the server looks for
-Aseprite in `/Applications` and `~/Applications` on macOS. Set the variable
-explicitly for predictable behavior on every platform.
+Aseprite in `/Applications` and `~/Applications` on macOS. There is no
+automatic detection on Windows or Linux, so `ASEPRITE_PATH` is required there.
+Set the variable explicitly for predictable behavior on every platform.
 
 ## Install and run
 
@@ -123,6 +163,13 @@ with an absolute, writable temporary path:
 4. `export_png` with `input_path: "/tmp/aseprite-mcp-example.aseprite"` and
    `output_path: "/tmp/aseprite-mcp-example.png"`.
 
+Or, as plain prompts:
+
+```text
+Create a 16 by 16 Aseprite sprite at /tmp/aseprite-mcp-example.aseprite.
+Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect it and show the metadata.
+```
+
 `export_png` reads only an existing regular `.aseprite` file and writes a new
 PNG using Aseprite batch mode. Both paths must be absolute. The output path
 must end in `.png`, its parent directory must be writable, and it must not
@@ -164,6 +211,16 @@ a root layer when an unmatched bare name is given. An unmatched path such as
 `Hair/hair_404` is rejected instead of creating a layer.
 `erase_pixels` rejects background-layer targets because background layers
 cannot represent transparent pixels.
+
+For example, `draw_rectangle` and `draw_line`:
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}
+```
+
+```json
+{"input_path":"/tmp/aseprite-mcp-example.aseprite","x1":0,"y1":0,"x2":15,"y2":15,"color":"#FFFFFF","layer_name":"Artwork"}
+```
 
 ### Organize layers into groups
 
@@ -416,21 +473,6 @@ not replace this audit.
 The [sprite-composite-review skill](.agents/skills/sprite-composite-review/SKILL.md)
 packages this workflow for reuse in other projects that connect to the MCP.
 
-```json
-{"input_path":"/tmp/aseprite-mcp-example.aseprite","x":2,"y":2,"width":8,"height":6,"color":"#FF2A2A","layer_name":"Artwork"}
-```
-
-```json
-{"input_path":"/tmp/aseprite-mcp-example.aseprite","x1":0,"y1":0,"x2":15,"y2":15,"color":"#FFFFFF","layer_name":"Artwork"}
-```
-
-The following prompts are convenient manual checks:
-
-```text
-Create a 16 by 16 Aseprite sprite at /tmp/aseprite-mcp-example.aseprite.
-Draw a red pixel at x=7, y=3 in /tmp/aseprite-mcp-example.aseprite, then inspect it and show the metadata.
-```
-
 ## End-to-end pixel-art heart example
 
 This is a complete MCP-only acceptance flow. It creates a 16×16 heart with
@@ -489,12 +531,6 @@ Use this exact MCP tool sequence:
 The Aseprite-backed integration suite contains the same workflow and verifies
 the layers, four colors, correction, and PNG signature automatically.
 
-| Check | Codex | Claude Code |
-| --- | --- | --- |
-| Connect and discover the supported tools | Manual verification required | Manual verification required |
-| Invoke each tool | Manual verification required | Manual verification required |
-| Chain `create_sprite → draw_pixels → inspect_sprite` | Manual verification required | Manual verification required |
-
 ## Tests
 
 Run the portable validation tests with:
@@ -533,3 +569,7 @@ This is an early prototype. It supports only the tools above, accepts
 only absolute `.aseprite` paths, does not execute caller-provided Lua, and does
 not control an already-open Aseprite GUI session. Inspection covers one frame
 per call, visible image layers, and at most 4,096 non-transparent pixels.
+
+## License
+
+[MIT](LICENSE)
