@@ -533,11 +533,14 @@ the layers, four colors, correction, and PNG signature automatically.
 
 ## Tests
 
-Run the portable validation tests with:
+Run the linter and the portable validation tests with:
 
 ```sh
+npm run lint
 npm test
 ```
+
+CI runs both on every pull request and push to `main`.
 
 Run the Aseprite-backed integration flow separately after setting
 `ASEPRITE_PATH`:
