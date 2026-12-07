@@ -11,6 +11,7 @@ Before reporting an asset as ready:
 1. Run `inspect_sprite` and review:
    - `composite_grid`
    - `composite_grid_legend`
+   - `composite_warnings` (resolve each one: correct it, or confirm it is intended)
 
 2. Verify from the composite that the visible result has:
    - a continuous intended silhouette,

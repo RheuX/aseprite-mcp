@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { scoreGrid } from "../eval/score_sprite.js";
+import { compositeWarnings, scoreGrid } from "../composite_audit.js";
 
 test("clean outlined square has no defects", () => {
   const score = scoreGrid([
@@ -76,4 +76,31 @@ test("handles multi-byte legend symbols as single pixels", () => {
 
 test("rejects an omitted grid", () => {
   assert.throws(() => scoreGrid(null), /too large/);
+});
+
+test("warns about a detached piece with its location", () => {
+  assert.deepEqual(compositeWarnings([
+    "AAA...",
+    "ABA...",
+    "AAA..A",
+  ]), ["Detached piece: 1 px at x 5, y 2, not connected to the main shape. Confirm it is intended or connect it."]);
+});
+
+test("warns about an enclosed gap with its location", () => {
+  assert.deepEqual(compositeWarnings([
+    "AAAA",
+    "A..A",
+    "AAAA",
+  ]), ["Enclosed transparent gap: 2 px at x 1-2, y 1, surrounded by the sprite. Confirm it is intended or fill it."]);
+});
+
+test("a clean sprite or an omitted grid has no warnings", () => {
+  assert.deepEqual(compositeWarnings(["AA", "AA"]), []);
+  assert.deepEqual(compositeWarnings(null), []);
+});
+
+test("caps the number of warnings", () => {
+  const warnings = compositeWarnings(["A.A.A.A.A.A.A.A.A.A.A.A.A"]);
+  assert.equal(warnings.length, 11);
+  assert.equal(warnings.at(-1), "2 more warnings not shown.");
 });

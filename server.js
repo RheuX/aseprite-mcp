@@ -11,6 +11,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import * as z from "zod/v4";
 
+import { compositeWarnings } from "./composite_audit.js";
+
 const executeFile = promisify(execFile);
 const projectDirectory = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ASEPRITE_PATHS = [
@@ -293,6 +295,7 @@ const INSPECT_SPRITE_SUCCESS_SCHEMA = z.strictObject({
   composite_grid: z.array(z.string()).nullable(),
   composite_grid_legend: z.record(z.string(), z.string().regex(HEX_COLOR)),
   composite_grid_omitted: z.boolean(),
+  composite_warnings: z.array(z.string()),
   colors: z.array(z.strictObject({
     color: z.string().regex(HEX_COLOR),
     pixel_count: z.number().int().positive(),
@@ -1053,6 +1056,7 @@ function parseInspectResult(stdout) {
       composite_grid: result.composite_grid ?? null,
       composite_grid_legend: Array.isArray(result.composite_grid_legend) ? {} : (result.composite_grid_legend ?? {}),
       composite_grid_omitted: result.composite_grid_omitted ?? true,
+      composite_warnings: compositeWarnings(result.composite_grid),
       tags: Array.isArray(result.tags) ? result.tags : [],
       layers: result.layers.map((layer) => ({ ...layer, parent: layer.parent ?? null })),
       colors: result.colors ?? [],
@@ -1585,7 +1589,7 @@ export async function startServer() {
     "inspect_sprite",
     {
       title: "Inspect Aseprite Sprite",
-      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs, animation tags with their zero-based frame range and direction, and the layer hierarchy: each layer's type, slash-separated path, parent group path or null at the root, and whether it has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). Does not run arbitrary Lua or modify the sprite.",
+      description: "Reads an existing .aseprite sprite using the bundled Lua script and returns metadata (including every frame's durationMs, animation tags with their zero-based frame range and direction, and the layer hierarchy: each layer's type, slash-separated path, parent group path or null at the root, and whether it has a cel on the inspected frame), visible per-layer pixels, and the composited grid for one zero-based frame_index (default frame zero). composite_warnings lists detached pieces and enclosed transparent gaps found in that composite, each with its pixel count and location; confirm each is intended or correct it before handing the sprite over. Does not run arbitrary Lua or modify the sprite.",
       inputSchema: INSPECT_SPRITE_INPUT_SCHEMA,
       outputSchema: INSPECT_SPRITE_SUCCESS_SCHEMA,
     },

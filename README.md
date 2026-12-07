@@ -56,7 +56,7 @@ Then ask your agent something like *"Create a 16×16 pixel-art heart at
 - `erase_pixels` — deterministically make selected pixels transparent.
 - `fill_region` — flood-fill one bounded connected region.
 - `replace_color` — replace one exact visible RGB(A) color across frame-zero image layers.
-- `inspect_sprite` — read metadata, visible per-layer pixels, and composited color usage for one frame (frame zero by default).
+- `inspect_sprite` — read metadata, visible per-layer pixels, and composited color usage for one frame (frame zero by default); `composite_warnings` flags detached pieces and enclosed transparent gaps in the composite, with their location.
 - `preview_sprite` — view the transparent composite of any frame as an inline, nearest-neighbor PNG.
 - `create_frame` — append an empty frame, or a copy of an existing frame.
 - `set_frame_duration` — set how long one frame is displayed, in milliseconds.
