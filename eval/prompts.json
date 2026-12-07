@@ -1,0 +1,22 @@
+[
+  { "id": "apple", "prompt": "a 24x24 red apple with a short brown stem and one green leaf" },
+  { "id": "sword", "prompt": "a 32x32 short sword pointing up-right, with a crossguard and a wrapped grip" },
+  { "id": "potion", "prompt": "a 24x24 round potion bottle with a cork, filled with blue liquid" },
+  { "id": "key", "prompt": "a 24x24 golden key lying horizontally, with a ring-shaped bow and two teeth" },
+  { "id": "mushroom", "prompt": "a 24x24 red-capped mushroom with white spots and a pale stem" },
+  { "id": "heart", "prompt": "a 16x16 red heart with a small highlight" },
+  { "id": "shield", "prompt": "a 32x32 kite shield with a metal rim and a cross emblem" },
+  { "id": "slime", "prompt": "a 24x24 green slime blob with two eyes, sitting on the ground" },
+  { "id": "ghost", "prompt": "a 24x24 white ghost with a wavy bottom edge and two dark eyes" },
+  { "id": "fish", "prompt": "a 32x24 orange fish facing right, with a tail fin and a dorsal fin" },
+  { "id": "cactus", "prompt": "a 24x32 green cactus with two arms, in a terracotta pot" },
+  { "id": "bomb", "prompt": "a 24x24 round black bomb with a short fuse and a spark" },
+  { "id": "bird", "prompt": "a 24x24 small blue bird standing, side view, with a beak and legs" },
+  { "id": "crown", "prompt": "a 32x24 gold crown with three points and a gem on the middle point" },
+  { "id": "axe", "prompt": "a 32x32 wood-cutting axe with a wooden handle and a steel head" },
+  { "id": "chest", "prompt": "a 32x24 closed wooden treasure chest with metal bands and a lock" },
+  { "id": "carrot", "prompt": "a 24x24 orange carrot with green leafy top, diagonal" },
+  { "id": "boot", "prompt": "a 24x24 brown leather boot, side view, with a sole and laces" },
+  { "id": "lantern", "prompt": "a 24x32 hanging lantern with a handle, metal frame and a glowing flame" },
+  { "id": "cat", "prompt": "a 32x32 sitting cat, front view, with ears, whiskers and a tail curled beside it" }
+]

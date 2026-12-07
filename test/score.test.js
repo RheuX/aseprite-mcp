@@ -104,3 +104,22 @@ test("caps the number of warnings", () => {
   assert.equal(warnings.length, 11);
   assert.equal(warnings.at(-1), "2 more warnings not shown.");
 });
+
+test("summarizes paired review-minus-none differences per prompt", async () => {
+  const { summarize } = await import("../eval/summarize.js");
+  const score = (components, holes) => ({ components, holes, stray_pixels: 0, outline_gaps: 0 });
+  const run = (prompt_id, condition, s, tool_calls_total) => ({ prompt_id, condition, score: s, tool_calls_total, cost_usd: 1, duration_ms: 60_000 });
+  const { overall, perPrompt } = summarize([
+    run("apple", "review", score(1, 0), 10),
+    run("apple", "none", score(2, 1), 4),
+    run("key", "review", score(1, 0), 8),
+    run("key", "none", score(1, 0), 6),
+    run("cat", "review", null, 3),
+  ]);
+  assert.equal(overall.detached.mean_difference, -0.5);
+  assert.equal(overall.holes.mean_difference, -0.5);
+  assert.equal(overall.tool_calls.mean_difference, 4);
+  assert.equal(overall.prompts_review_fewer_defects, 1);
+  assert.equal(overall.prompts_tied, 1);
+  assert.deepEqual(perPrompt.find((row) => row.prompt_id === "cat").failed, { review: 1, none: 0 });
+});

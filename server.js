@@ -1044,6 +1044,12 @@ export async function setLayerVisibility(input) {
   return result;
 }
 
+// ASEPRITE_MCP_DISABLE_WARNINGS=1 turns the warnings off, for the A/B
+// evaluation's no-review condition (eval/run_ab.js).
+export function inspectWarnings(grid, env = process.env) {
+  return env.ASEPRITE_MCP_DISABLE_WARNINGS === "1" ? [] : compositeWarnings(grid);
+}
+
 function parseInspectResult(stdout) {
   const line = stdout.split(/\r?\n/).find((candidate) => candidate.startsWith(INSPECT_RESULT_PREFIX));
   if (!line) {
@@ -1056,7 +1062,7 @@ function parseInspectResult(stdout) {
       composite_grid: result.composite_grid ?? null,
       composite_grid_legend: Array.isArray(result.composite_grid_legend) ? {} : (result.composite_grid_legend ?? {}),
       composite_grid_omitted: result.composite_grid_omitted ?? true,
-      composite_warnings: compositeWarnings(result.composite_grid),
+      composite_warnings: inspectWarnings(result.composite_grid),
       tags: Array.isArray(result.tags) ? result.tags : [],
       layers: result.layers.map((layer) => ({ ...layer, parent: layer.parent ?? null })),
       colors: result.colors ?? [],

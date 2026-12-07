@@ -609,3 +609,9 @@ test("validates create_tag input", () => {
   assert.throws(() => validateCreateTagInput({ input_path: "/tmp/sprite.png", name: "idle", from_frame: 0, to_frame: 1 }), /input_path must end with .aseprite/);
   assert.throws(() => validateCreateTagInput({ input_path: testSpritePath, name: "idle", from_frame: 0, to_frame: 1, replace: true }));
 });
+
+test("inspect warnings can be disabled for the A/B evaluation", () => {
+  const grid = ["A.A"];
+  assert.equal(server.inspectWarnings(grid, {}).length, 1);
+  assert.deepEqual(server.inspectWarnings(grid, { ASEPRITE_MCP_DISABLE_WARNINGS: "1" }), []);
+});

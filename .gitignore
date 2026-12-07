@@ -34,3 +34,5 @@ coverage/
 
 output_tmp/
 output/
+# A/B evaluation results
+eval/results/
