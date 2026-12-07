@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --test test/server.test.js test/protocol.test.js",
+    "test": "node --test test/server.test.js test/protocol.test.js test/score.test.js",
     "test:integration": "node --env-file-if-exists=.env --test test/integration.test.js",
     "lint": "eslint ."
   },

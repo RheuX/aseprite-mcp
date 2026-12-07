@@ -160,6 +160,7 @@ test("advertises strict schemas and structured outputs for every public tool", a
   assert.ok(inspectSprite.outputSchema.properties.composite_grid);
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_legend);
   assert.ok(inspectSprite.outputSchema.properties.composite_grid_omitted);
+  assert.ok(inspectSprite.outputSchema.properties.composite_warnings);
   assert.ok(inspectSprite.outputSchema.properties.colors);
   assert.ok(inspectSprite.outputSchema.properties.frames);
   assert.equal(inspectSprite.outputSchema.properties.tags.items.additionalProperties, false);
